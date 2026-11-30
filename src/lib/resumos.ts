@@ -15,6 +15,7 @@ import { vendasAgregadas, lancamentosAgregados, paraVendasCalc, paraLancamentosC
 import { funilDoPeriodo, propsSeletor, type Funil } from "@/lib/contexto";
 import { carregarCreditos, type Creditos } from "@/coletores/creditos";
 import { parametroVigente } from "@/lib/calculo";
+import { atendimentosHoje, type Atendimentos } from "@/lib/atendimentos";
 
 export const ATALHOS_PRONTOS = ["hoje", "ontem", "7_dias", "marco_zero", "mes_atual", "ultimas_6h", "ultimas_24h"] as const;
 export type AtalhoPronto = typeof ATALHOS_PRONTOS[number];
@@ -29,6 +30,7 @@ export type ResumoInicial = {
   periodo: { inicio: string; fim: string }; anterior: { inicio: string; fim: string };
   totais: Totais; totaisAnterior: Totais; temBaseAnterior: boolean; avisosCalculo: string[];
   funil: Funil; funilAnterior: Funil;
+  atendimentos?: Atendimentos | null; // atendimentos por número hoje (Meta; ZapData quando existir): independe do período escolhido
   vendasPorMoeda: { moeda: string; aprovadas: number; geradas: number }[]; // por moeda da venda (país), no período
   acum: { gran: "hora" | "dia"; pontos: { rotulo: string; valor: number; acumulado: number }[] };
   acumAnterior?: { rotulo: string; valor: number; acumulado: number }[]; // mesma curva do período anterior (hoje → ontem até a mesma hora), ponto a ponto
@@ -40,7 +42,7 @@ export type ResumoInicial = {
   kieUso7dUsd: number; // uso da kie.ai nos últimos 7 dias: zero = selo escondido na inicial
   problemas: string[];
 };
-export type Extras = { coletas: Map<string, EstadoColeta>; avisosTipos: string[]; creditos: Creditos | null };
+export type Extras = { coletas: Map<string, EstadoColeta>; avisosTipos: string[]; creditos: Creditos | null; atendimentos?: Atendimentos | null };
 
 /** Monta o resumo de um estado de período a partir da entrada (pura: nada de banco). */
 export function montarResumo(entrada: Entrada, estado: EstadoPeriodo, extras: Extras, problemas: string[], calculadoEm = new Date()): ResumoInicial {
@@ -61,6 +63,7 @@ export function montarResumo(entrada: Entrada, estado: EstadoPeriodo, extras: Ex
     totais: atual.totais, totaisAnterior: anterior.totais, temBaseAnterior, avisosCalculo: atual.avisos,
     funil: funilDoPeriodo(entrada, estado.periodo, op.incluirHistorico), funilAnterior: funilDoPeriodo(entrada, estado.anterior, op.incluirHistorico),
     acum: { gran: acum.gran, pontos: acum.pontos.map((p) => ({ rotulo: p.rotulo, valor: p.valor, acumulado: p.acumulado })) },
+    atendimentos: extras.atendimentos ?? null,
     vendasPorMoeda: vendasPorMoeda(entrada, estado.periodo, op.incluirHistorico),
     acumAnterior: acumAnt.pontos.map((p) => ({ rotulo: p.rotulo, valor: p.valor, acumulado: p.acumulado })),
     hoje: hoje.totais, taxaMxn: entrada.opcoes.cambio("MXNBRL", estado.agora),
@@ -80,12 +83,13 @@ function temDados(e: Entrada, p: Periodo, incluirHistorico: boolean): boolean {
 /** Extras (coletas, avisos, créditos) lidos uma vez por recálculo. Nunca derrubam o resumo. */
 async function lerExtras(): Promise<{ extras: Extras; problemas: string[] }> {
   const problemas: string[] = [];
-  const [coletas, avisos, creditos] = await Promise.all([
+  const [coletas, avisos, creditos, atendimentos] = await Promise.all([
     ultimasColetas().catch((e) => { problemas.push(`coletas: dado indisponível (${e instanceof Error ? e.message : e})`); return new Map<string, EstadoColeta>(); }),
     avisosAbertos().catch(() => []),
     carregarCreditos().catch(() => null),
+    atendimentosHoje().catch((e) => { console.warn("[atendimentos]", e instanceof Error ? e.message : e); return null; }),
   ]);
-  return { extras: { coletas, avisosTipos: [...new Set(avisos.map((a) => a.tipo))], creditos }, problemas };
+  return { extras: { coletas, avisosTipos: [...new Set(avisos.map((a) => a.tipo))], creditos, atendimentos }, problemas };
 }
 
 /** Entrada direta (sem o cache do Next): usada pelo recálculo na coleta e pelos testes. */

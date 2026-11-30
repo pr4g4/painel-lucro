@@ -146,6 +146,19 @@ body[data-carregando] main > *:not(.inicial), body[data-carregando] .inicial > :
 @media (min-width: 768px) { .blocos-1 { grid-template-columns: 1fr; } }
 .bloco-linha { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
 .bloco-empate { font-size: 14px; }
+.atendimentos { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.at-titulo { font-size: 13px; }
+.at-linha { display: flex; align-items: center; gap: 12px; }
+.at-numero { font-size: 15px; font-weight: 600; width: 44px; flex: none; }
+.at-barras { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.at-barra { display: flex; align-items: center; gap: 10px; }
+.at-trilha { position: relative; flex: 1; height: 10px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.at-preenche { height: 100%; border-radius: 999px; transition: width .4s ease; }
+.at-ok { background: var(--pos); } .at-aviso { background: var(--warn); } .at-alerta { background: var(--neg); }
+.at-marca { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text-3); opacity: .6; }
+.at-valor { font-size: 13px; font-weight: 600; width: 72px; text-align: right; flex: none; white-space: nowrap; }
+.at-t-aviso { color: var(--warn); } .at-t-alerta { color: var(--neg); }
+.at-leg { font-size: 11px; line-height: 1.35; }
 .paises-linha { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text-2); }
 .bloco-v.pos { color: var(--pos); } .bloco-v.neg { color: var(--neg); }
 .bloco { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; min-width: 0; }

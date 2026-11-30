@@ -223,3 +223,12 @@ export const resumos = pgTable("resumos", {
   calculadoEm: timestamp("calculado_em", { withTimezone: true }).notNull().defaultNow(),
   dados: jsonb("dados").notNull(),
 });
+
+/** Contatos NOVOS do dia por número de WhatsApp, vindos do ZapData por webhook (preparado, desativado até existir ZAPDATA_WEBHOOK_SECRET). */
+export const contatosNovos = pgTable("contatos_novos", {
+  id: serial("id").primaryKey(),
+  dia: date("dia").notNull(), // dia de Brasília da primeira mensagem
+  numero: text("numero").notNull(), // 4 dígitos do número de WhatsApp (como no nome da campanha)
+  contato: text("contato"), // id do contato no ZapData, para não contar duas vezes o mesmo no dia
+  recebidoEm: timestamp("recebido_em", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("contatos_novos_dia_numero_contato").on(t.dia, t.numero, t.contato)]);

@@ -14,6 +14,7 @@ import { lembrar } from "@/lib/memoria";
 export type MetaLinha = {
   campaign_id: string; campaign_name: string; spend: string; date_start: string; // AAAA-MM-DD no fuso da conta
   impressions?: string; clicks?: string; // entrega (para CTR, CPC, CPM na tela de campanhas)
+  actions?: { action_type: string; value: string }[]; // conversas iniciadas pelos anúncios (onsite_conversion.messaging_conversation_started_7d): atendimentos por número
   hourly_stats_aggregated_by_advertiser_time_zone?: string; // "HH:00:00 - HH:59:59"
   effective_status?: string;
 };
@@ -104,7 +105,7 @@ export function metaClienteReal(token: string): MetaCliente {
     fuso,
     async insights(contaId, deDia, ateDia) {
       const conta = { timezone_name: await fuso(contaId) };
-      const base = { level: "campaign", fields: "campaign_id,campaign_name,spend,impressions,clicks", time_range: JSON.stringify({ since: deDia, until: ateDia }), time_increment: "1", limit: "500" };
+      const base = { level: "campaign", fields: "campaign_id,campaign_name,spend,impressions,clicks,actions", time_range: JSON.stringify({ since: deDia, until: ateDia }), time_increment: "1", limit: "500" };
       // 1) síncrono por hora
       const sinc = await get<{ data: MetaLinha[]; paging?: { next?: string } }>(`${contaId}/insights`, { ...base, breakdowns: "hourly_stats_aggregated_by_advertiser_time_zone" });
       let linhas = await paginar(sinc);
@@ -140,8 +141,9 @@ export function metaClienteReal(token: string): MetaCliente {
   };
 }
 
+/** Número de WhatsApp (4 dígitos) no nome da campanha: "(6699) - …", "MX | 6699 | …" (padrão novo), "N3 6699 …" (antigo) ou um dos números conhecidos; por último, qualquer grupo de 4 dígitos que não seja um ano. */
 export function extrairNumeroWhatsapp(nome: string): string | null {
-  const m = nome.match(/\((\d{4})\)/) ?? nome.match(/\b(9302|8699|6699)\b/);
+  const m = nome.match(/\((\d{4})\)/) ?? nome.match(/\|\s*(\d{4})\s*\|/) ?? nome.match(/\bN\d{1,2}\s+(\d{4})\b/i) ?? nome.match(/\b(9302|8699|6699)\b/) ?? nome.match(/(?<!\d)(?!(?:19|20)\d\d)(\d{4})(?!\d)/);
   return m ? m[1] : null;
 }
 
@@ -234,7 +236,7 @@ export function linhasParaLancamentos(linhas: MetaLinha[], granularidade: "hora"
     rows.push({
       fonte: "meta", tipo: "gasto_anuncio", chaveNatural: `meta|${contaId}|${l.campaign_id}|${instante.toISOString()}`,
       instante, granularidade, descricao: l.campaign_name, valorOriginal: String(spend), moeda: "BRL", valorBrl: String(spend), taxaCambio: "1",
-      contaId, campanhaId: l.campaign_id, historico: instante < marco, payload: { ...l, impressions: l.impressions ?? "0", clicks: l.clicks ?? "0" }, // sempre com entrega (0 quando a Meta não manda), para a reposição saber que já passou aqui
+      contaId, campanhaId: l.campaign_id, historico: instante < marco, payload: { ...l, impressions: l.impressions ?? "0", clicks: l.clicks ?? "0", actions: (l.actions ?? []).filter((a) => /messaging|conversation/.test(a.action_type)) }, // sempre com entrega (0 quando a Meta não manda), para a reposição saber que já passou aqui
     });
   }
   return rows;

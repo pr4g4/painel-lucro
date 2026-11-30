@@ -3,6 +3,7 @@ import { formatInTimeZone } from "date-fns-tz";
 import { alertaSaldo } from "@/lib/calculo";
 import { fontesAtrasadas } from "@/lib/hoje";
 import { paisDaMoeda } from "@/lib/moedas";
+import { nivelAtendimento } from "@/lib/atendimentos";
 import { resumoDaInicial, propsSeletorDe } from "@/lib/resumos";
 import type { EstadoColeta } from "@/lib/dados";
 import { diaBrasilia } from "@/coletores/base";
@@ -141,6 +142,39 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
             );
           })()}
         </section>
+
+        {r.atendimentos && r.atendimentos.numeros.length > 0 && (() => {
+          const at = r.atendimentos!;
+          const barra = (n: number, rotulo: string) => {
+            const nivel = nivelAtendimento(n);
+            return (
+              <div className="at-barra" key={rotulo}>
+                <div className="at-trilha" role="progressbar" aria-valuenow={n} aria-valuemin={0} aria-valuemax={at.teto} aria-label={`${rotulo}: ${n} de ${at.teto}`}>
+                  <div className={`at-preenche at-${nivel}`} style={{ width: `${Math.min(100, (n / at.teto) * 100)}%` }} />
+                  <i className="at-marca" style={{ left: `${(at.aviso / at.teto) * 100}%` }} aria-hidden />
+                </div>
+                <span className={`at-valor num at-t-${nivel}`}>{nivel === "alerta" ? "⚠ " : ""}{n} de {at.teto}</span>
+              </div>
+            );
+          };
+          return (
+            <section className="atendimentos" aria-label="Atendimentos por número hoje">
+              <div className="at-titulo"><b>Atendimentos por número hoje</b><span className="text-ink-3"> · {at.zapdata ? "Meta e ZapData" : "conversas dos anúncios · fonte Meta (aproximação)"}</span></div>
+              {at.numeros.map((n) => (
+                <div className="at-linha" key={n}>
+                  <span className="at-numero num">{n}</span>
+                  <div className="at-barras">
+                    {barra(at.meta[n] ?? 0, "Meta")}
+                    {at.zapdata && barra(at.zapdata[n] ?? 0, "ZapData")}
+                  </div>
+                </div>
+              ))}
+              {at.zapdata && <div className="at-leg text-ink-3">1ª barra: conversas dos anúncios (Meta, aproximação) · 2ª: contatos novos do dia (ZapData, base do teto)</div>}
+              {at.semNumero > 0 && <div className="at-leg text-ink-3">{at.semNumero} conversa(s) de campanhas sem número no nome não entram nas barras</div>}
+              <div className="at-leg text-ink-3">amarelo a partir de {at.aviso}, vermelho em {at.teto}; o dia vira à meia-noite de Brasília</div>
+            </section>
+          );
+        })()}
 
         {r.vendasPorMoeda.length > 1 && (
           <div className="paises-linha num" aria-label="Vendas por país no período" title="vendas aprovadas por país (moeda da venda); tudo convertido para R$">
