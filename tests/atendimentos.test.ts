@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { sql } from "drizzle-orm";
 import { extrairNumeroWhatsapp, linhasParaLancamentos } from "../src/coletores/meta";
-import { somarPorNumero, nivelAtendimento } from "../src/lib/atendimentos";
+import { somarPorNumero, nivelAtendimento, blocoAtendimentos, carregarAtendimentos, type HistoricoAtendimentos } from "../src/lib/atendimentos";
 
 describe("número de WhatsApp no nome da campanha", () => {
   it("padrão novo, antigo, entre parênteses e números conhecidos; ano não conta", () => {
@@ -50,7 +50,7 @@ describe.skipIf(!process.env.DATABASE_URL)("atendimentos por número (banco loca
     await ins("c4", "campanha sem numero", h, 4);
     await db.execute(sql`insert into campanhas (conta_id, campanha_id, nome, status, numero_whatsapp) values ('act_1','c9','(8699) parada ativa','ACTIVE','8699')`);
     const r = await at.atendimentosHoje(agora);
-    if (h < 3) return; // perto da meia-noite UTC a linha da hora anterior cai no dia anterior de Brasília: o resto do teste não vale
+    if (h < 4) return; // perto da meia-noite de Brasília (03:00 UTC) a linha da hora anterior cai no dia anterior de Brasília: o resto do teste não vale
     expect(r.meta["6699"]).toBe(45); expect(r.meta["9302"]).toBe(12); expect(r.semNumero).toBe(4);
     expect(r.numeros).toEqual(["6699", "8699", "9302"]); // 8699 aparece (campanha ativa) com 0
     expect(r.zapdata).toBeNull();
@@ -68,5 +68,81 @@ describe.skipIf(!process.env.DATABASE_URL)("atendimentos por número (banco loca
     const r = await at.atendimentosHoje();
     expect(r.zapdata).toEqual({ "6699": 2, "9302": 1 });
     delete process.env.ZAPDATA_WEBHOOK_SECRET;
+  });
+});
+
+/** Pedido 8 (01/12): o bloco segue o período; o histórico diário fica guardado. */
+describe("bloco por período (puro)", () => {
+  const h: HistoricoAtendimentos = {
+    dias: {
+      "2026-11-30": { meta: { "3583": 48, "6699": 67, "9302": 51 }, semNumero: 2, zapdata: { "3583": 48, "6699": 66, "9302": 47 } },
+      "2026-12-01": { meta: { "3583": 30, "6699": 40, "9302": 20 }, semNumero: 0, zapdata: { "3583": 28, "6699": 35 } },
+      "2026-12-02": { meta: { "3583": 50, "6699": 20, "9302": 41 }, semNumero: 1, zapdata: { "3583": 52, "6699": 20, "9302": 40 } },
+    },
+    numerosAtivos: ["3583", "6699", "9302"], zapdataAtivo: true,
+  };
+  const BRT = (d: string) => new Date(`${d}T03:00:00Z`);
+  it("Ontem mostra o TOTAL de ontem por número (os números de 30/11 do Erick), com as duas fontes", () => {
+    const agora = new Date("2026-12-01T15:00:00Z");
+    const b = blocoAtendimentos(h, { inicio: BRT("2026-11-30"), fim: BRT("2026-12-01") }, agora);
+    expect(b.modo).toBe("dia"); expect(b.rotulo).toBe("ontem");
+    expect(b.meta).toEqual({ "3583": 48, "6699": 67, "9302": 51 }); expect(b.zapdata).toEqual({ "3583": 48, "6699": 66, "9302": 47 });
+    expect(b.numeros).toEqual(["3583", "6699", "9302"]);
+    expect(nivelAtendimento(b.meta["6699"])).toBe("alerta"); expect(nivelAtendimento(b.zapdata!["3583"])).toBe("aviso");
+  });
+  it("Hoje mostra só hoje; hoje sem dados ainda mostra zeros", () => {
+    const b = blocoAtendimentos(h, { inicio: BRT("2026-12-01"), fim: new Date("2026-12-01T15:00:00Z") }, new Date("2026-12-01T15:00:00Z"));
+    expect(b.modo).toBe("dia"); expect(b.rotulo).toBe("hoje"); expect(b.meta["6699"]).toBe(40); expect(b.zapdata!["9302"] ?? 0).toBe(0);
+    const vazio = blocoAtendimentos(h, { inicio: BRT("2026-12-03"), fim: new Date("2026-12-03T10:00:00Z") }, new Date("2026-12-03T10:00:00Z"));
+    expect(vazio.meta["6699"] ?? 0).toBe(0); expect(vazio.numeros).toEqual(["3583", "6699", "9302"]);
+  });
+  it("7 dias: MÉDIA por dia dos dias completos (hoje fica de fora), com total do período e aviso de histórico", () => {
+    const agora = new Date("2026-12-03T15:00:00Z"); // hoje = 03/12 (sem dados); completos com dados: 30/11, 01/12, 02/12
+    const b = blocoAtendimentos(h, { inicio: BRT("2026-11-27"), fim: agora }, agora);
+    expect(b.modo).toBe("media"); expect(b.dias).toBe(3);
+    expect(b.totalMeta).toEqual({ "3583": 128, "6699": 127, "9302": 112 });
+    expect(b.meta).toEqual({ "3583": 43, "6699": 42, "9302": 37 }); // 128/3, 127/3, 112/3 arredondados
+    expect(b.zapdata).toEqual({ "3583": 43, "6699": 40, "9302": 29 }); expect(b.semNumero).toBe(3); expect(b.desde).toBe("2026-11-30");
+  });
+  it("hoje incluído com outros dias: a média NÃO usa o dia incompleto; só hoje com histórico de 1 dia vira média de 1 dia", () => {
+    const agora = new Date("2026-12-02T15:00:00Z");
+    const b = blocoAtendimentos(h, { inicio: BRT("2026-11-26"), fim: agora }, agora);
+    expect(b.dias).toBe(2); expect(b.meta["3583"]).toBe(39); // (48+30)/2
+  });
+  it("período antes do histórico: indisponível, sem inventar números", () => {
+    const b = blocoAtendimentos(h, { inicio: BRT("2026-11-10"), fim: BRT("2026-11-20") }, new Date("2026-12-01T15:00:00Z"));
+    expect(b.indisponivel).toMatch(/sem histórico/); expect(b.numeros).toEqual([]);
+  });
+});
+
+describe.skipIf(!process.env.DATABASE_URL)("histórico diário gravado (banco local)", () => {
+  let db: typeof import("../src/db").db; let schema: typeof import("../src/db").schema;
+  beforeAll(async () => {
+    ({ db, schema } = await import("../src/db"));
+    await (await import("../src/db/esquema")).verificarEsquema(true); // cria atendimentos_dia (0008)
+    await db.execute(sql`truncate lancamentos, campanhas, atendimentos_dia, contatos_novos restart identity`);
+  });
+  const ins = (camp: string, nome: string, quando: string, conv: number) => db.execute(sql`insert into lancamentos (fonte, tipo, chave_natural, instante, granularidade, descricao, valor_original, moeda, valor_brl, taxa_cambio, conta_id, campanha_id, historico, estimado, payload)
+    values ('meta','gasto_anuncio', ${`h|${camp}|${quando}`}, ${quando}::timestamptz, 'hora', ${nome}, 10, 'BRL', 10, 1, 'act_1', ${camp}, false, false, ${JSON.stringify({ actions: [{ action_type: "onsite_conversion.messaging_conversation_started_7d", value: String(conv) }] })}::jsonb)`);
+  it("grava o total por dia e número; dias que saíram da janela de leitura continuam disponíveis pela tabela", async () => {
+    await ins("c1", "MX | 6699 | A", "2026-12-01T15:00:00Z", 30); await ins("c1", "MX | 6699 | A", "2026-12-01T16:00:00Z", 37);
+    await ins("c2", "N3 9302 B", "2026-12-01T15:00:00Z", 20);
+    await carregarAtendimentos(new Date("2026-12-01T20:00:00Z"), { gravar: true });
+    const t = (await db.select().from(schema.atendimentosDia)).map((r) => `${r.dia}|${r.numero}|${r.meta}`).sort();
+    expect(t).toEqual(["2026-12-01|6699|67", "2026-12-01|9302|20"]);
+    // 7 dias depois, o lançamento já nem é relido (fora da janela de 3 dias), mas o histórico vem da tabela
+    await db.execute(sql`truncate lancamentos`);
+    const h = await carregarAtendimentos(new Date("2026-12-08T20:00:00Z"), { gravar: true });
+    expect(h.dias["2026-12-01"].meta).toEqual({ "6699": 67, "9302": 20 });
+    const b = blocoAtendimentos(h, { inicio: new Date("2026-12-01T03:00:00Z"), fim: new Date("2026-12-08T20:00:00Z") }, new Date("2026-12-08T20:00:00Z"));
+    expect(b.modo).toBe("media"); expect(b.dias).toBe(7); expect(b.totalMeta).toEqual({ "6699": 67, "9302": 20 }); expect(b.meta["6699"]).toBe(10); // 67/7
+  });
+  it("regravar o dia não duplica (upsert) e acompanha o crescimento do dia", async () => {
+    await ins("c1", "MX | 6699 | A", "2026-12-09T15:00:00Z", 10);
+    await carregarAtendimentos(new Date("2026-12-09T18:00:00Z"));
+    await ins("c1", "MX | 6699 | A", "2026-12-09T17:00:00Z", 15);
+    await carregarAtendimentos(new Date("2026-12-09T20:00:00Z"));
+    const r = (await db.select().from(schema.atendimentosDia)).filter((x) => x.dia === "2026-12-09");
+    expect(r).toHaveLength(1); expect(r[0].meta).toBe(25);
   });
 });

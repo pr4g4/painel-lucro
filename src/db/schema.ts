@@ -232,3 +232,12 @@ export const contatosNovos = pgTable("contatos_novos", {
   contato: text("contato"), // id do contato no ZapData, para não contar duas vezes o mesmo no dia
   recebidoEm: timestamp("recebido_em", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("contatos_novos_dia_numero_contato").on(t.dia, t.numero, t.contato)]);
+
+/** Histórico diário de atendimentos por número (conversas dos anúncios, Meta): 1 linha por dia e número; "?" = campanhas sem número no nome. Os dias recentes são regravados a cada coleta; os antigos ficam como estão. */
+export const atendimentosDia = pgTable("atendimentos_dia", {
+  id: serial("id").primaryKey(),
+  dia: date("dia").notNull(), // dia de Brasília
+  numero: text("numero").notNull(),
+  meta: integer("meta").notNull().default(0),
+  atualizadoEm: timestamp("atualizado_em", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("atendimentos_dia_dia_numero").on(t.dia, t.numero)]);

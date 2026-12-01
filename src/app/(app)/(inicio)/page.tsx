@@ -143,13 +143,15 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
           })()}
         </section>
 
-        {r.atendimentos && r.atendimentos.numeros.length > 0 && (() => {
+        {r.atendimentos && (r.atendimentos.numeros.length > 0 || r.atendimentos.indisponivel) && (() => {
           const at = r.atendimentos!;
+          const media = at.modo === "media";
+          const titulo = media ? `Atendimentos por número · média por dia (${at.dias} ${at.dias === 1 ? "dia completo" : "dias completos"})` : `Atendimentos por número ${at.rotulo ?? "hoje"}`;
           const barra = (n: number, rotulo: string) => {
             const nivel = nivelAtendimento(n);
             return (
               <div className="at-barra" key={rotulo}>
-                <div className="at-trilha" role="progressbar" aria-valuenow={n} aria-valuemin={0} aria-valuemax={at.teto} aria-label={`${rotulo}: ${n} de ${at.teto}`}>
+                <div className="at-trilha" role="progressbar" aria-valuenow={n} aria-valuemin={0} aria-valuemax={at.teto} aria-label={`${rotulo}: ${media ? "média " : ""}${n} de ${at.teto}`}>
                   <div className={`at-preenche at-${nivel}`} style={{ width: `${Math.min(100, (n / at.teto) * 100)}%` }} />
                   <i className="at-marca" style={{ left: `${(at.aviso / at.teto) * 100}%` }} aria-hidden />
                 </div>
@@ -157,9 +159,11 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
               </div>
             );
           };
+          const fmtTotal = (t: Record<string, number> | null | undefined) => at.numeros.map((n) => `${n} ${t?.[n] ?? 0}`).join(" · ");
+          if (at.indisponivel) return <section className="atendimentos" aria-label="Atendimentos por número"><div className="at-titulo"><b>Atendimentos por número</b></div><div className="at-leg text-ink-3">{at.indisponivel}</div></section>;
           return (
-            <section className="atendimentos" aria-label="Atendimentos por número hoje">
-              <div className="at-titulo"><b>Atendimentos por número hoje</b><span className="text-ink-3"> · {at.zapdata ? "Meta e ZapData" : "conversas dos anúncios · fonte Meta (aproximação)"}</span></div>
+            <section className="atendimentos" aria-label={titulo}>
+              <div className="at-titulo"><b>{titulo}</b><span className="text-ink-3"> · {at.zapdata ? "Meta e ZapData" : "conversas dos anúncios · fonte Meta (aproximação)"}</span></div>
               {at.numeros.map((n) => (
                 <div className="at-linha" key={n}>
                   <span className="at-numero num">{n}</span>
@@ -169,6 +173,8 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
                   </div>
                 </div>
               ))}
+              {media && <div className="at-leg text-ink-3 num">total do período (Meta): {fmtTotal(at.totalMeta)}{at.totalZapdata ? ` · ZapData: ${fmtTotal(at.totalZapdata)}` : ""}</div>}
+              {media && at.desde && <div className="at-leg text-ink-3">histórico a partir de {at.desde.slice(8, 10)}/{at.desde.slice(5, 7)}; hoje fica de fora da média por estar incompleto</div>}
               {at.zapdata && <div className="at-leg text-ink-3">1ª barra: conversas dos anúncios (Meta, aproximação) · 2ª: contatos novos do dia (ZapData, base do teto)</div>}
               {at.semNumero > 0 && <div className="at-leg text-ink-3">{at.semNumero} conversa(s) de campanhas sem número no nome não entram nas barras</div>}
               <div className="at-leg text-ink-3">amarelo a partir de {at.aviso}, vermelho em {at.teto}; o dia vira à meia-noite de Brasília</div>

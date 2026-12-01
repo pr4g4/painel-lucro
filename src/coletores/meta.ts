@@ -304,7 +304,7 @@ export const _eq = { and, eq };
 /** Dias (fuso de Brasília) com lançamento da Meta por hora sem o campo impressions no payload — gravados antes de 02/11. */
 export async function diasSemEntrega(marco: Date, limite = 2): Promise<string[]> {
   const r = await db.execute(sql`select distinct to_char(instante at time zone ${TZ_APP}, 'YYYY-MM-DD') as dia from lancamentos
-    where fonte = 'meta' and tipo = 'gasto_anuncio' and granularidade = 'hora' and instante >= ${marco.toISOString()} and not (payload ? 'impressions') order by 1 limit ${limite}`);
+    where fonte = 'meta' and tipo = 'gasto_anuncio' and granularidade = 'hora' and ((instante >= ${marco.toISOString()} and not (payload ? 'impressions')) or (instante >= '2026-11-30T03:00:00Z' and not (payload ? 'actions'))) order by 1 limit ${limite}`); // 2ª condição: dias de 30/11 em diante gravados antes de existir `actions` (atendimentos por número)
   return (r as unknown as { dia: string }[]).map((x) => x.dia);
 }
 /** Repõe impressões/cliques dos dias antigos, 2 por ciclo horário (4 chamadas), sem passar de 15 s. Idempotente: a chave natural é a mesma. */
