@@ -33,6 +33,9 @@ describe.skipIf(!process.env.DATABASE_URL)("vendas em outras moedas (banco local
     aplicar = await import("../src/coletores/zenith-aplicar");
     cambioMod = await import("../src/coletores/cambio");
     await db.execute(sql`truncate zenith_eventos, vendas, avisos, coletas, cambio restart identity`);
+    // regras por classe da Zenith (CBU 7,99% + ARS 1.400, sem câmbio; SPEI/OXXO 5,99% a partir de 10/12): semeadas do zero para o teste
+    await db.execute(sql`delete from parametros where chave like '%\_cbu' or chave like '%\_spei' or chave like '%\_oxxo' or chave = 'taxa_zenith_fixa_ars' or chave = 'taxas_zenith_2026_12_semeadas'`);
+    await (await import("../src/coletores/basico")).semearTaxasZenith();
     await db.execute(sql`insert into cambio (dia, par, taxa, fonte) values ('2026-11-20','MXNBRL','0.30','ptax')`);
     // câmbio das outras moedas vem de um cliente de mentira (sem rede)
     cambioMod.definirClienteCambio({
@@ -56,8 +59,9 @@ describe.skipIf(!process.env.DATABASE_URL)("vendas em outras moedas (banco local
     expect(Number(vc.brutoBrl)).toBeCloseTo(19900 * 0.00136, 4); // R$ 27,06, não R$ 6.146
     expect(Number(va.brutoBrl)).toBeLessThan(40);
     expect((va.payload as { cambioEstimado?: boolean }).cambioEstimado).toBe(true);
-    // líquido coerente: bruto − 7,99% − 2% (sem taxa fixa em MX$ para ARS)
-    expect(Number(va.liquidoBrl)).toBeCloseTo(Number(va.brutoBrl) * (1 - 0.0799 - 0.02), 3);
+    // CBU (Argentina): 7,99% + ARS 1.400, sem câmbio de 2%; reserva 10% do bruto
+    expect(Number(va.liquidoBrl)).toBeCloseTo(Number(va.brutoBrl) * (1 - 0.0799) - 1400 * 0.0044, 3);
+    expect(Number(va.reservaBrl)).toBeCloseTo(Number(va.brutoBrl) * 0.10, 3);
   });
 
   it("evento sem moeda não vira venda (nunca cai em MXN) e abre aviso de formato", async () => {
@@ -117,6 +121,16 @@ describe.skipIf(!process.env.DATABASE_URL)("vendas em outras moedas (banco local
     // idempotente
     const r3 = await aplicar.corrigirMoedasVendas();
     expect(r3.corrigidas).toHaveLength(0); expect(r3.aguardandoCambio).toHaveLength(0);
+  });
+
+  it("taxas por classe (pedido 10): SPEI depois de 10/12 = 5,99% + MX$ 5, sem câmbio, reserva 5%; antes disso as regras antigas (7,99% + 2% + 10%)", async () => {
+    await db.execute(sql`insert into cambio (dia, par, taxa, fonte) values ('2026-12-09','MXNBRL','0.30','ptax') on conflict do nothing`);
+    await enviar("spei-novo", "payment.captured", { id: "spei-novo", amount: 14900, currency: "MXN", paymentMethod: "SPEI", capturedAt: "2026-12-11T15:00:00Z" });
+    await enviar("spei-velho", "payment.captured", { id: "spei-velho", amount: 14900, currency: "MXN", paymentMethod: "SPEI", capturedAt: "2026-12-01T15:00:00Z" });
+    const n = (await venda("spei-novo"))!, v = (await venda("spei-velho"))!;
+    const bruto = 149 * 0.30;
+    expect(Number(n.taxaPctBrl)).toBeCloseTo(bruto * 0.0599, 4); expect(Number(n.cambioPctBrl)).toBeCloseTo(0, 6); expect(Number(n.taxaFixaBrl)).toBeCloseTo(5 * 0.30, 4); expect(Number(n.reservaBrl)).toBeCloseTo(bruto * 0.05, 4);
+    expect(Number(v.taxaPctBrl)).toBeCloseTo(bruto * 0.0799, 4); expect(Number(v.cambioPctBrl)).toBeCloseTo(bruto * 0.02, 4); expect(Number(v.reservaBrl)).toBeCloseTo(bruto * 0.10, 4);
   });
 
   it("resumo: vendas por país no período", async () => {

@@ -127,6 +127,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
                 <div className="bloco-k">Custos fixos do período <span className="text-ink-3">· já descontados do lucro</span></div>
                 <div className="bloco-linha"><div className="bloco-v num">{money(cf)}</div></div>
                 <div className={`bloco-s num ${bom == null ? "" : bom ? "pos" : "neg"}`} title={v.texto}>{!v.texto ? "" : v.bom == null ? `= ${corpo}` : `${v.texto.startsWith("+") ? "▲" : "▼"} ${corpo}`}</div>
+                {((t.taxasFinanceiras ?? 0) !== 0 || (t.cambioSaque ?? 0) !== 0) && <div className="bloco-s text-ink-3 num">+ taxas financeiras {money(t.taxasFinanceiras ?? 0)} · câmbio no saque {money(t.cambioSaque ?? 0)} (também descontados do lucro)</div>}
                 {sem.length > 0 && <div className="bloco-aviso"><a href="/parametros#fixos">preencher valor: {sem.join(", ")}</a></div>}
               </div>
             </section>
@@ -179,11 +180,14 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
                 <div className="cx-linha"><span>Zenith · disponível para saque</span><span>{par(z.disponivel)}</span></div>
                 <div className="cx-linha"><span>Zenith · retido / em processamento</span><span>{par(z.retido)}</span></div>
                 <div className="cx-linha cx-sub"><span>libera hoje · amanhã · 2 a 7 dias</span><span className="num">{R(z.liberacoes.hoje)} · {R(z.liberacoes.amanha)} · {R(z.liberacoes.prox7)}</span></div>
+                <div className="cx-linha"><span>Recebido em PIX no período <span className="text-ink-3">(saiu da Zenith)</span></span><span><b className="num">{R(t.recebidoPix ?? 0)}</b></span></div>
                 <div className="cx-linha"><span>Fora da Zenith · conta da empresa + cartão{c.fora ? <span className="text-ink-3"> ({dd(c.fora.data).slice(0, 5)})</span> : null}</span><span>{c.fora ? par(c.fora.conta + c.fora.cartao) : <a href="/parametros#caixa" className="text-warn">informar</a>}</span></div>
               </div>
               {z.semConferencia && <div className="cx-nota">calculado desde o marco zero, sem saldo conferido: <a href="/parametros#caixa">registre o saldo da Zenith</a> para o painel partir dele</div>}
               {z.base && <div className="cx-nota">parte do saldo conferido em {dd(z.base.data)}: disponível {fmtMXN(z.base.disponivelMxn)} · em processamento {fmtMXN(z.base.processandoMxn)}{z.saquesDepois > 0 ? `; saques registrados depois: ${M(z.saquesDepois)}` : ""}</div>}
-              {dif.map((d) => <div className="cx-nota" key={d.tipo}>{d.tipo === "retido" ? "retido" : "disponível"} em {dd(d.data).slice(0, 5)}: calculado {M(d.calculadoBrl)} × conferido {M(d.conferidoBrl)} · <b className={Math.abs(d.calculadoBrl - d.conferidoBrl) < 1 ? "" : d.calculadoBrl > d.conferidoBrl ? "pos" : "neg"}>diferença {M(d.calculadoBrl - d.conferidoBrl)}</b></div>)}
+              {z.antecipacoesDepois.bruto > 0 && <div className="cx-nota">antecipações registradas depois da conferência: bruto {M(z.antecipacoesDepois.bruto)}, taxa {M(z.antecipacoesDepois.taxa)}</div>}
+              {z.ajusteALiberar && z.ajusteALiberar.modeladoMxn > 0 && <div className="cx-nota">a liberar conferido {fmtMXN(z.ajusteALiberar.conferidoMxn)} × vendas que ainda não tinham liberado {fmtMXN(z.ajusteALiberar.modeladoMxn)} (a agenda de liberações usa o conferido)</div>}
+              {dif.map((d) => <div className="cx-nota" key={d.tipo}>disponível calculado até {dd(d.data).slice(0, 5)}: calculado {M(d.calculadoBrl)} × conferido {M(d.conferidoBrl)} · <b className={Math.abs(d.calculadoBrl - d.conferidoBrl) < 1 ? "" : d.calculadoBrl > d.conferidoBrl ? "pos" : "neg"}>diferença {M(d.calculadoBrl - d.conferidoBrl)}</b></div>)}
             </section>
           );
         })()}

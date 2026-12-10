@@ -265,5 +265,10 @@ export const caixaRegistros = pgTable("caixa_registros", {
   valor2: numeric("valor2", { precision: 18, scale: 2 }), // saldo_zenith: em processamento (MXN); saldo_fora: crédito no cartão (BRL)
   moeda: text("moeda").notNull().default("BRL"),
   observacao: text("observacao"),
+  // saldo_zenith: em processamento = a liberar + reserva (MXN), cada parte com a data da última liberação
+  aLiberar: numeric("a_liberar", { precision: 18, scale: 2 }),
+  aLiberarAte: date("a_liberar_ate"),
+  reserva: numeric("reserva", { precision: 18, scale: 2 }),
+  reservaAte: date("reserva_ate"),
   criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
 });

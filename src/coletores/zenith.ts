@@ -6,7 +6,7 @@
 import { executarColeta, upsertVendas, marcoZeroAtual, taxaDoDia, diaBrasilia, type NovaVenda } from "./base";
 import { db, schema } from "@/db";
 import { and, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
-import { numeroVigente } from "@/lib/calculo";
+import { numeroVigente, parametroVigente } from "@/lib/calculo";
 import { normalizarMoeda } from "@/lib/moedas";
 import { pagadoresCompativeis } from "./zenith-webhook";
 
@@ -29,6 +29,20 @@ export type VendaZenithBruta = {
   payload?: unknown;
 };
 
+/** Classe de pagamento para as regras de taxa e de prazo da Zenith (mesma regra do SQL do caixa). */
+export function classeVenda(moeda: string, metodo: string): "spei" | "oxxo" | "cbu" | "cartao" | "outros" {
+  const m = metodo.toLowerCase();
+  if (m.includes("oxxo")) return "oxxo";
+  if (moeda === "ARS" || /cbu|bank_transfer/.test(m)) return "cbu";
+  if (/spei|clabe/.test(m)) return "spei";
+  if (/card|tarjeta|credit|debit/.test(m)) return "cartao";
+  return "outros";
+}
+/** Parâmetro da classe (`<chave>_<classe>`) com vigência na data; sem ele, o genérico `<chave>`. */
+export function numeroClasse(params: Parameters<typeof numeroVigente>[0], chave: string, classe: string, quando: Date, padrao?: number): number {
+  return parametroVigente(params, `${chave}_${classe}`, quando) ? numeroVigente(params, `${chave}_${classe}`, quando) : numeroVigente(params, chave, quando, padrao);
+}
+
 const d = (x: string | Date | null | undefined) => (x == null ? null : x instanceof Date ? x : new Date(x));
 
 /** Normaliza para a linha de `vendas`, recompondo deduções com os parâmetros vigentes quando a fonte não as detalha. */
@@ -43,14 +57,16 @@ export async function normalizarVenda(v: VendaZenithBruta, fonte = "zenith"): Pr
   // deduções do EVENTO (total informado pela Zenith) valem mais que os parâmetros, desde que plausíveis (1% a 40% do bruto)
   const dedEvento = v.deducoesTotais != null && v.bruto > 0 && v.deducoesTotais >= v.bruto * 0.01 && v.deducoesTotais <= v.bruto * 0.4 ? v.deducoesTotais : null;
   const fixaPar = v.moeda === "BRL" ? numeroVigente(params, "taxa_zenith_fixa_brl", ref) : v.moeda === "MXN" ? numeroVigente(params, "taxa_zenith_fixa_mxn", ref) * taxaCambio : numeroVigente(params, `taxa_zenith_fixa_${v.moeda.toLowerCase()}`, ref, 0) * taxaCambio;
-  const taxaPct = dedEvento != null ? dedEvento * taxaCambio : v.taxaPct != null ? v.taxaPct * taxaCambio : brutoBrl * numeroVigente(params, "taxa_zenith_pct", ref) / 100;
+  // regras da Zenith por classe de pagamento (SPEI, OXXO, CBU…): parâmetro `<chave>_<classe>` com vigência manda; sem ele vale o genérico
+  const classe = classeVenda(v.moeda, String((v.payload as { metodo?: string; data?: { paymentMethod?: string } } | undefined)?.metodo ?? (v.payload as { data?: { paymentMethod?: string } } | undefined)?.data?.paymentMethod ?? ""));
+  const taxaPct = dedEvento != null ? dedEvento * taxaCambio : v.taxaPct != null ? v.taxaPct * taxaCambio : brutoBrl * numeroClasse(params, "taxa_zenith_pct", classe, ref) / 100;
   const taxaFixa = dedEvento != null ? 0 : v.taxaFixa != null ? v.taxaFixa * taxaCambio : fixaPar;
-  const cambioPct = dedEvento != null ? 0 : v.cambioPct != null ? v.cambioPct * taxaCambio : brutoBrl * numeroVigente(params, "cambio_zenith_pct", ref) / 100;
+  const cambioPct = dedEvento != null ? 0 : v.cambioPct != null ? v.cambioPct * taxaCambio : brutoBrl * numeroClasse(params, "cambio_zenith_pct", classe, ref) / 100;
   // líquido antes da reserva: bruto − deduções. Se a fonte listou "líquido" já descontada a reserva, a reserva é somada de volta (reserva não é custo).
   const liquidoCalc = brutoBrl - taxaPct - taxaFixa - cambioPct;
   // Reserva retida (não é custo). Se a fonte não informa, usa o parâmetro vigente (% do bruto):
   // conferido com o painel da Zenith: MX$149→114,22, 99→74,21, 199→154,22 = (bruto − 7,99% − 5 − 2%) − 10% do bruto.
-  const reserva = v.reserva != null ? v.reserva * taxaCambio : (v.status === "pendente" ? 0 : brutoBrl * numeroVigente(params, "reserva_zenith_pct", ref, 10) / 100);
+  const reserva = v.reserva != null ? v.reserva * taxaCambio : (v.status === "pendente" ? 0 : brutoBrl * numeroClasse(params, "reserva_zenith_pct", classe, ref, 10) / 100);
   const liquidoBrl = v.liquido != null ? v.liquido * taxaCambio + (v.reserva != null ? reserva : 0) : liquidoCalc;
   const aprovadaEm = v.status === "pendente" ? null : d(v.aprovadaEm);
   return {

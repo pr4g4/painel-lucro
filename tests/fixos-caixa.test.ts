@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { calcularDRE, type Entrada } from "../src/lib/calculo";
 import { custosFixosNoPeriodo, valorDoDia, cicloMensal, cicloAnual, type CustoFixoCalc } from "../src/lib/calculo/fixos";
 import { calcularCaixa, type LinhaVendaCaixa, type RegistroCaixa } from "../src/lib/caixa";
+import { financeirosDe } from "../src/lib/calculo/financeiros";
 import { brt, MARCO_ZERO, TZ, parametrosPadrao, opcoes, TAXA_USD } from "./fixtures";
 
 const P = (a: string, b: string) => ({ inicio: brt(a), fim: brt(b) });
@@ -48,7 +49,8 @@ describe("custos fixos: diluição por dia (pedido 9)", () => {
   });
 });
 
-const prazos = { spei: 1, oxxo: 2, outros: 2, reservaDias: 30 };
+const classes = { spei: 1, oxxo: 2, cbu: 2, cartao: 2, outros: 2 };
+const prazos = { repasse: classes, reserva: { spei: 30, oxxo: 30, cbu: 60, cartao: 180, outros: 30 } };
 const agora = new Date("2026-12-10T15:00:00Z"); // 10/12 (Brasília)
 const linhas: LinhaVendaCaixa[] = [
   { dia: "2026-12-08", metodo: "spei", reservaLib: null, liquido: 100, reserva: 10 }, // livre 90 (rel 09/12), reserva 10 (rel 07/01)
@@ -57,7 +59,7 @@ const linhas: LinhaVendaCaixa[] = [
 ];
 const reg = (r: Partial<RegistroCaixa> & Pick<RegistroCaixa, "tipo" | "data" | "valor">): RegistroCaixa => ({ id: 1, valor2: null, moeda: "BRL", observacao: null, ...r });
 const taxaMxnEm = () => 0.3;
-const caixa = (registros: RegistroCaixa[], reembolsos: { dia: string; liquido: number }[] = []) => calcularCaixa({ linhas, reembolsos, registros, prazos, agora, taxaMxn: 0.3, taxaMxnEm });
+const caixa = (registros: RegistroCaixa[], reembolsos: { dia: string; liquido: number }[] = [], l = linhas, quando = agora) => calcularCaixa({ linhas: l, reembolsos, registros, prazos, agora: quando, taxaMxn: 0.3, taxaMxnEm });
 
 describe("caixa: livre agora × preso (pedido 9)", () => {
   it("sem conferência: disponível = liberado até hoje; retido = o que ainda não liberou; liberações por data", () => {
@@ -66,29 +68,75 @@ describe("caixa: livre agora × preso (pedido 9)", () => {
     perto(c.zenith.liberacoes.hoje, 0); perto(c.zenith.liberacoes.amanha, 45 + 36); perto(c.zenith.liberacoes.prox7, 0);
     expect(c.zenith.semConferencia).toBe(true); perto(c.total, 190); perto(c.livre, 90); perto(c.preso, 100);
   });
-  it("saque registrado tira do disponível; fora da Zenith (conta + cartão) soma no livre e no total", () => {
-    const c = caixa([reg({ tipo: "saque_zenith", data: new Date("2026-12-10T12:00:00Z"), valor: 20 }), reg({ tipo: "saldo_fora", data: new Date("2026-12-10T12:00:00Z"), valor: 500, valor2: 250 })]);
-    perto(c.zenith.disponivel, 70); expect(c.fora).toMatchObject({ conta: 500, cartao: 250 });
-    perto(c.livre, 70 + 750); perto(c.preso, 100); perto(c.total, 70 + 100 + 750);
-  });
-  it("com saldo conferido: parte dele (MXN → BRL na data), soma o que liberou depois, tira saques e reembolsos depois, e mostra a diferença", () => {
-    const conf = reg({ tipo: "saldo_zenith", data: new Date("2026-12-07T15:00:00Z"), valor: 1000, valor2: 200, moeda: "MXN" }); // 300 livre + 60 em processamento (BRL)
-    const c = caixa([conf, reg({ tipo: "saque_zenith", data: new Date("2026-12-09T15:00:00Z"), valor: 50, moeda: "MXN" })], [{ dia: "2026-12-09", liquido: 7 }]);
-    // 300 + liberado depois (90) − saque 50 MX$ × 0,3 = 15 − reembolso 7
-    perto(c.zenith.disponivel, 300 + 90 - 15 - 7); perto(c.zenith.saquesDepois, 15);
-    expect(c.zenith.semConferencia).toBe(false); expect(c.zenith.base).toMatchObject({ disponivelMxn: 1000, processandoMxn: 200 });
-    const dif = c.zenith.diferencas.find((d) => d.tipo === "retido")!; // nada aprovado até 07/12 ainda retido no modelo; conferido tinha 60
-    perto(dif.calculadoBrl, 0); perto(dif.conferidoBrl, 60);
-  });
-  it("com dois conferidos: o disponível calculado entre eles é comparado com o segundo", () => {
-    const c1 = reg({ id: 1, tipo: "saldo_zenith", data: new Date("2026-12-07T15:00:00Z"), valor: 1000, valor2: 0, moeda: "MXN" });
-    const c2 = reg({ id: 2, tipo: "saldo_zenith", data: new Date("2026-12-10T12:00:00Z"), valor: 1300, valor2: 0, moeda: "MXN" }); // 390 BRL
-    const c = caixa([c1, c2]);
-    const d = c.zenith.diferencas.find((x) => x.tipo === "disponivel")!;
-    perto(d.calculadoBrl, 300 + 90); perto(d.conferidoBrl, 390);
+  it("saque registrado (MX$ debitado) tira do disponível; fora da Zenith (conta + cartão) soma no livre e no total", () => {
+    const c = caixa([reg({ tipo: "saque_zenith", data: new Date("2026-12-10T12:00:00Z"), valor: 60, valor2: 16, moeda: "MXN" }), reg({ tipo: "saldo_fora", data: new Date("2026-12-10T12:00:00Z"), valor: 500, valor2: 250 })]);
+    perto(c.zenith.disponivel, 90 - 60 * 0.3); expect(c.fora).toMatchObject({ conta: 500, cartao: 250 });
+    perto(c.livre, 90 - 18 + 750); perto(c.preso, 100); perto(c.total, 90 - 18 + 100 + 750);
   });
   it("venda com data de liberação da reserva informada usa essa data", () => {
     const c = calcularCaixa({ linhas: [{ dia: "2026-11-01", metodo: "spei", reservaLib: "2026-12-10", liquido: 110, reserva: 10 }], reembolsos: [], registros: [], prazos, agora, taxaMxn: 0.3, taxaMxnEm });
     perto(c.zenith.disponivel, 100 + 10); perto(c.zenith.retido, 0); perto(c.zenith.liberacoes.hoje, 10);
+  });
+});
+
+/** Pedido 10 (10/12): o retido é ANCORADO no conferido (aqui MX$ 18.000 = 5.800 a liberar + 12.200 de reserva), não nas vendas. */
+describe("caixa ancorado no saldo conferido (pedido 10)", () => {
+  const D = new Date("2026-12-10T05:10:00Z"); // 10/12 02:10 Brasília
+  const conf = reg({ tipo: "saldo_zenith", data: D, valor: 1900, valor2: 18000, moeda: "MXN", aLiberar: 5800, aLiberarAte: "2027-02-01", reserva: 12200, reservaAte: "2027-06-01" });
+  // vendas dos últimos 30 dias (todas liberam em D+30): 3.000 MX$ em 20/11 e 5.000 MX$ em 01/12 (reserva zero para facilitar) → modelo 8.000 contra 5.800,00 conferido
+  const antes: LinhaVendaCaixa[] = [{ dia: "2026-11-20", metodo: "spei", reservaLib: null, liquido: 900, reserva: 0 }, { dia: "2026-12-01", metodo: "spei", reservaLib: null, liquido: 1500, reserva: 0 }];
+  const prazos30 = { repasse: { spei: 30, oxxo: 30, cbu: 30, cartao: 30, outros: 30 }, reserva: { spei: 30, oxxo: 30, cbu: 60, cartao: 180, outros: 30 } };
+  const calc = (registros: RegistroCaixa[], l: LinhaVendaCaixa[], quando: Date) => calcularCaixa({ linhas: l, reembolsos: [], registros, prazos: prazos30, agora: quando, taxaMxn: 0.3, taxaMxnEm });
+  it("logo depois da conferência o retido = o em processamento conferido (não o das vendas) e o disponível = o conferido", () => {
+    const c = calc([conf], antes, new Date("2026-12-10T15:00:00Z"));
+    perto(c.zenith.disponivelMxn, 1900, 1e-6); perto(c.zenith.retidoMxn, 18000, 1e-6);
+    expect(c.zenith.ajusteALiberar).toMatchObject({ conferidoMxn: 5800 }); perto(c.zenith.ajusteALiberar!.modeladoMxn, 8000, 1e-6);
+  });
+  it("vendas depois da conferência entram no retido pelo líquido; liberações depois saem do retido e vão para o disponível", () => {
+    const novas: LinhaVendaCaixa[] = [...antes, { dia: "2026-12-11", metodo: "spei", reservaLib: null, liquido: 700, reserva: 100 }]; // líquido sem reserva 600 BRL = 2.000 MX$; reserva 100 BRL = 333,33
+    const c = calc([conf], novas, new Date("2026-12-12T15:00:00Z"));
+    perto(c.zenith.retidoMxn, 18000 + 2000 + 100 / 0.3, 1e-6); perto(c.zenith.disponivelMxn, 1900, 1e-6);
+    // 21/12: a venda de 20/11 (D+30 = 20/12) liberou: fração do conferido = 3000 × 5851,25 ÷ 8000
+    const dep = calc([conf], novas, new Date("2026-12-21T15:00:00Z"));
+    const lib = 3000 * 5800 / 8000;
+    perto(dep.zenith.disponivelMxn, 1900 + lib, 1e-6); perto(dep.zenith.retidoMxn, 18000 + 2000 + 100 / 0.3 - lib, 1e-6);
+  });
+  it("agenda de liberações só com o que ainda está preso (a reserva antiga cai na data informada, fora dos 7 dias)", () => {
+    const c = calc([conf], antes, new Date("2026-12-19T15:00:00Z")); // 20/12 é amanhã
+    perto(c.zenith.liberacoes.amanha / 0.3, 3000 * 5800 / 8000, 1e-6); perto(c.zenith.liberacoes.hoje, 0);
+    perto(c.zenith.liberacoes.prox7 / 0.3, 0, 1e-6); // 31/12 está a 12 dias
+  });
+  it("antecipação depois da conferência: o bruto sai do retido (proporcional) e bruto − taxa entra no disponível; saque tira do disponível", () => {
+    const ant = reg({ id: 2, tipo: "antecipacao", data: new Date("2026-12-11T15:00:00Z"), valor: 3000, valor2: 60, moeda: "MXN" });
+    const saq = reg({ id: 3, tipo: "saque_zenith", data: new Date("2026-12-11T18:00:00Z"), valor: 1000, valor2: 280, moeda: "MXN" });
+    const c = calc([conf, ant, saq], antes, new Date("2026-12-12T15:00:00Z"));
+    perto(c.zenith.retidoMxn, 18000 - 3000, 1e-6); perto(c.zenith.disponivelMxn, 1900 + 2940 - 1000, 1e-6);
+    perto(c.zenith.antecipacoesDepois.bruto, 3000 * 0.3); perto(c.zenith.antecipacoesDepois.taxa, 60 * 0.3);
+    // a agenda também encolhe na mesma proporção: (18000 − 3000) ÷ 18000
+    const dep = calc([conf, ant], antes, new Date("2026-12-19T15:00:00Z"));
+    perto(dep.zenith.liberacoes.amanha / 0.3, (3000 * 5800 / 8000) * (18000 - 3000) / 18000, 1e-6);
+  });
+  it("com dois conferidos, o disponível calculado entre eles é comparado com o segundo", () => {
+    const c2 = reg({ id: 9, tipo: "saldo_zenith", data: new Date("2026-12-15T15:00:00Z"), valor: 2000, valor2: 18000, moeda: "MXN", aLiberar: 5800, reserva: 12200 });
+    const c = calc([conf, c2], antes, new Date("2026-12-16T15:00:00Z"));
+    const d = c.zenith.diferencas.find((x) => x.tipo === "disponivel")!;
+    perto(d.conferidoBrl, 2000 * 0.3); perto(d.calculadoBrl, 1900 * 0.3); // nada liberou entre 10/12 e 15/12
+  });
+});
+
+describe("custos financeiros: antecipação e câmbio no saque (pedido 10)", () => {
+  const cambio03 = () => 0.3;
+  it("taxa da antecipação = taxa MX$ × câmbio do dia; câmbio no saque = MX$ × câmbio − R$ recebido; PIX recebido soma o R$", () => {
+    const f = financeirosDe([
+      { tipo: "antecipacao", data: brt("2026-12-04T15:43"), valor: 3100, valor2: 62, moeda: "MXN" },
+      { tipo: "saque_zenith", data: brt("2026-12-08T00:49"), valor: 13900, valor2: 3800, moeda: "MXN" },
+    ], cambio03);
+    perto(f[0].custoBrl, 62 * 0.3); perto(f[1].custoBrl, 13900 * 0.3 - 3800); perto(f[1].recebidoBrl, 3800);
+    const base: Entrada = { periodo: P("2026-12-01T00:00", "2026-12-10T00:00"), parametros: parametrosPadrao(), vendas: [], lancamentos: [], manuais: [], opcoes: opcoes({ marcoZero: MARCO_ZERO, cambio: cambio03 }) };
+    const sem = calcularDRE(base).totais, com = calcularDRE({ ...base, financeiros: f }).totais;
+    perto(com.taxasFinanceiras, 62 * 0.3); perto(com.cambioSaque, 13900 * 0.3 - 3800); perto(com.recebidoPix, 3800);
+    perto(sem.lucroBruto - com.lucroBruto, 62 * 0.3 + 13900 * 0.3 - 3800);
+    // fora do período não entra
+    perto(calcularDRE({ ...base, periodo: P("2026-12-09T00:00", "2026-12-10T00:00"), financeiros: f }).totais.taxasFinanceiras, 0);
   });
 });

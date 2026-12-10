@@ -104,10 +104,16 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
   for (const f of fixos) if (f.indisponivel) avisos.push(`Custo fixo "${f.nome}": ${f.indisponivel}`);
   const custosFixos = soma(fixos.map((f) => f.brl));
 
+  // ---------- Custos financeiros (registros de caixa: antecipação e saque) ----------
+  const fin = (e.financeiros ?? []).filter((f) => dentro(f.instante, p));
+  const taxasFinanceiras = soma(fin.filter((f) => f.tipo === "taxas_financeiras").map((f) => f.custoBrl));
+  const cambioSaque = soma(fin.filter((f) => f.tipo === "cambio_saque").map((f) => f.custoBrl));
+  const recebidoPix = soma(fin.map((f) => f.recebidoBrl));
+
   const iaTotal = iaKie + iaOpenai + iaManual;
 
   // ---------- Lucro ----------
-  const custosTotais = anunciosComImposto + zapdata + custosFixos + iaTotal + operacao;
+  const custosTotais = anunciosComImposto + zapdata + custosFixos + taxasFinanceiras + cambioSaque + iaTotal + operacao;
   const lucroBruto = receitaLiquida - custosTotais + entradasManuais;
 
   // Imposto sobre lucro: parâmetro vigente no FIM do período (período fechado usa a regra daquele momento)
@@ -165,6 +171,8 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
     ] : []),
     L("zapdata", "(−) ZapData diluído", -zapdata, 1),
     L("custos_fixos", "(−) Custos fixos", -custosFixos, 1, { filhos: [...fixos].sort((a, b) => b.brl - a.brl).map((f) => L(`custos_fixos:${f.nome}`, f.semValor ? `${f.nome} (preencher valor)` : f.nome, -f.brl, 2)) }),
+    L("taxas_financeiras", "(−) Taxas financeiras (antecipação)", -taxasFinanceiras, 1),
+    L("cambio_saque", "(−) Câmbio no saque", -cambioSaque, 1),
     L("ia", "(−) IA", -iaTotal, 1, {
       filhos: [L("ia:kie", "kie.ai", -iaKie, 2), L("ia:openai", "OpenAI", -iaOpenai, 2), ...(iaManual ? [L("ia:manual", "IA (manual)", -iaManual, 2)] : [])],
     }),
@@ -183,7 +191,7 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
     linhas,
     totais: {
       receitaBrutaMxn, receitaBrutaBrl, taxaZenithPct, taxaZenithFixa, cambioZenith, reembolsos, receitaLiquida,
-      metaExibido, metaImposto, metaComImposto, tiktokExibido, tiktokImposto, tiktokComImposto, anunciosComImposto, zapdata, custosFixos, ia: iaTotal, iaKie, iaOpenai, iaManual, operacao, entradasManuais,
+      metaExibido, metaImposto, metaComImposto, tiktokExibido, tiktokImposto, tiktokComImposto, anunciosComImposto, zapdata, custosFixos, taxasFinanceiras, cambioSaque, recebidoPix, ia: iaTotal, iaKie, iaOpenai, iaManual, operacao, entradasManuais,
       custosTotais, lucroBruto, impostoLucro, lucroLiquido, porSocio: lucroLiquido / 2,
       reservaRetida, pendentesQtd: qtd(pendentes), pendentesValor, numVendas, numReembolsos: qtd(reembolsadasNoPeriodo),
     },

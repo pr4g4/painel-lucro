@@ -30,6 +30,32 @@ export async function semearCustosFixos(agora = new Date()): Promise<string[]> {
   return feito;
 }
 
+const brt = (s: string) => new Date(`${s}-03:00`); // "2026-12-04T15:43" em Brasília
+
+/**
+ * Regras atuais da Zenith ("Minhas taxas", 10/12) por classe de pagamento, com vigência: SPEI e OXXO 5,99% + MX$ 5 (sem câmbio de 2%),
+ * reserva 5% (saldo e reserva em D+30); CBU (ARS) 7,99% + ARS 1.400, reserva 10% em D+60. As vendas antigas continuam com as regras
+ * antigas (7,99% + 2% + reserva 10%), que reproduzem o que a Zenith creditou. A data em que a regra nova de SPEI/OXXO começou é
+ * ASSUMIDA como 10/12/2026: o Erick corrige a vigência em /parametros se foi antes. Uma vez só (marca em parâmetro).
+ */
+export async function semearTaxasZenith(): Promise<string[]> {
+  const [marca] = await db.select().from(schema.parametros).where(eq(schema.parametros.chave, "taxas_zenith_2026_12_semeadas")).limit(1);
+  if (marca) return [];
+  const spei = brt("2026-12-10T00:00"), cbu = brt("2026-11-01T00:00");
+  const linhas: [string, string, Date, string][] = [];
+  for (const c of ["spei", "oxxo"]) {
+    linhas.push([`taxa_zenith_pct_${c}`, "5.99", spei, `Regra atual da Zenith (Minhas taxas, 10/12/2026) para ${c.toUpperCase()}: 5,99% + MX$ 5. Vigência assumida a partir de 10/12; ajuste se começou antes.`]);
+    linhas.push([`cambio_zenith_pct_${c}`, "0", spei, `Na regra atual não há câmbio de 2% por venda (o custo do câmbio entra no saque).`]);
+    linhas.push([`reserva_zenith_pct_${c}`, "5", spei, `Reserva atual de ${c.toUpperCase()}: 5% do bruto, liberada em D+30.`]);
+  }
+  linhas.push(["taxa_zenith_pct_cbu", "7.99", cbu, "CBU (Argentina): 7,99% + ARS 1.400 (parâmetro taxa_zenith_fixa_ars)."], ["cambio_zenith_pct_cbu", "0", cbu, "Sem câmbio de 2% por venda."],
+    ["reserva_zenith_pct_cbu", "10", cbu, "Reserva do CBU: 10% do bruto, liberada em D+60."], ["zenith_reserva_dias_cbu", "60", cbu, "Reserva do CBU liberada em D+60."],
+    ["taxa_zenith_fixa_ars", "1400", cbu, "Taxa fixa por venda em pesos argentinos (ARS)."]);
+  for (const [chave, valor, vigenciaInicio, observacao] of linhas) await db.insert(schema.parametros).values({ chave, valor, observacao, vigenciaInicio });
+  await db.insert(schema.parametros).values({ chave: "taxas_zenith_2026_12_semeadas", valor: "1", observacao: "Marca interna: as taxas por classe já foram semeadas (não apagar).", vigenciaInicio: new Date("2026-09-01T03:00:00Z") });
+  return ["taxas da Zenith por classe (SPEI, OXXO, CBU)"];
+}
+
 export async function garantirBasico(): Promise<string[]> {
   const feito: string[] = [];
   const inicio = new Date("2026-09-01T03:00:00Z");
@@ -54,6 +80,7 @@ export async function garantirBasico(): Promise<string[]> {
   } catch (e) { console.warn("[basico] reatribuição de frentes falhou:", e instanceof Error ? e.message : e); }
   // Custos fixos recorrentes (pedido 9): migra o ZapData (de lançamento manual para a lista) e cadastra os demais UMA vez (marca em parâmetro).
   try { feito.push(...await semearCustosFixos()); } catch (e) { console.warn("[basico] custos fixos:", e instanceof Error ? e.message : e); }
+  try { feito.push(...await semearTaxasZenith()); } catch (e) { console.warn("[basico] taxas da Zenith:", e instanceof Error ? e.message : e); }
   const ref = await db.insert(schema.lancamentos).values({ fonte: "openai", tipo: "saldo_ref", chaveNatural: "openai|saldo_ref|2026-10-05T02:48:00.000Z", instante: new Date("2026-10-05T02:48:00.000Z"), granularidade: "minuto", descricao: "OpenAI saldo conferido no painel de Billing: US$ 8.03", valorOriginal: "8.03", moeda: "USD", valorBrl: "0", taxaCambio: "0", historico: false, estimado: false, payload: { origem: "seed" } }).onConflictDoNothing().returning({ id: schema.lancamentos.id });
   if (ref.length) feito.push("referência OpenAI 8,03");
   return feito;

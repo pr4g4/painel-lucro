@@ -11,7 +11,7 @@ import { fmtNum } from "@/lib/formato";
 import { FormGravar } from "@/components/form-gravar";
 import { FormCreditoOpenAI } from "@/components/creditos-form";
 import { eq, desc } from "drizzle-orm";
-import { salvarCustoFixo, excluirCustoFixo, registrarCaixa, excluirRegistroCaixa } from "./acoes-fixos-caixa";
+import { salvarCustoFixo, excluirCustoFixo, registrarCaixa, importarHistoricoCaixa, excluirRegistroCaixa } from "./acoes-fixos-caixa";
 import { carregarCustosFixos } from "@/lib/dados";
 const FREQ: [string, string][] = [["unica", "única"], ["diaria", "diária"], ["semanal", "semanal"], ["mensal", "mensal"], ["trimestral", "trimestral"], ["semestral", "semestral"], ["anual", "anual"]];
 
@@ -33,7 +33,7 @@ export default async function Parametros({ searchParams }: { searchParams: Promi
   const editarFixo = typeof sp.editarFixo === "string" ? fixos.find((c) => String(c.id) === sp.editarFixo) : undefined;
   const editar = typeof sp.editar === "string" ? (await executar((d) => d.select().from(schema.lancamentosManuais).where(eq(schema.lancamentosManuais.id, Number(sp.editar))), 10000, "lançamento manual"))[0] : undefined;
   const [params, frentes, usuarios] = await Promise.all([executar((d) => d.select().from(schema.parametros).orderBy(asc(schema.parametros.chave), asc(schema.parametros.vigenciaInicio)), 15000, "parâmetros"), executar((d) => d.select().from(schema.frentes).orderBy(asc(schema.frentes.ordem)), 15000, "frentes"), executar((d) => d.select({ usuario: schema.usuarios.usuario, nome: schema.usuarios.nome, papel: schema.usuarios.papel }).from(schema.usuarios), 15000, "usuários")]);
-  const chaves = [...new Set([...Object.keys(PARAMETROS_PADRAO), "kie_usd_por_credito", ...params.map((p) => p.chave)])].filter((c) => c !== "marcacao_robo" && c !== "custos_fixos_semeado"); // marcações do gráfico de IA não são parâmetros
+  const chaves = [...new Set([...Object.keys(PARAMETROS_PADRAO), "kie_usd_por_credito", ...params.map((p) => p.chave)])].filter((c) => c !== "marcacao_robo" && c !== "custos_fixos_semeado" && !c.endsWith("_semeadas") && !c.endsWith("_semeado")); // marcações do gráfico de IA não são parâmetros
   const agora = new Date();
   return (
     <>
@@ -137,19 +137,29 @@ export default async function Parametros({ searchParams }: { searchParams: Promi
       </div>
       <h2 id="caixa" className="font-semibold mt-2">Caixa <span className="text-xs text-ink-3 font-normal">o que está livre e o que está preso; a inicial parte do último saldo conferido na Zenith</span></h2>
       {edita ? (
-        <div className="grid gap-2 md:grid-cols-3">
-          <FormGravar acao={registrarCaixa} className="card p-3 grid grid-cols-2 gap-2 text-sm" botao="Registrar saque">
-            <input type="hidden" name="tipo" value="saque_zenith" /><input type="hidden" name="tz" value={TZ} />
-            <b className="col-span-2">Saque da Zenith</b>
-            <label>Valor<input name="valor" inputMode="decimal" required className="w-full" /></label>
-            <label>Moeda<select name="moeda" className="w-full"><option value="MXN">MX$</option><option value="BRL">R$</option></select></label>
-            <label className="col-span-2">Data e hora<input type="datetime-local" name="data" required defaultValue={paraInputLocal(agora, TZ)} className="w-full" /></label>
-          </FormGravar>
+        <div className="grid gap-2 md:grid-cols-2">
           <FormGravar acao={registrarCaixa} className="card p-3 grid grid-cols-2 gap-2 text-sm" botao="Registrar saldo conferido">
             <input type="hidden" name="tipo" value="saldo_zenith" /><input type="hidden" name="tz" value={TZ} />
-            <b className="col-span-2">Saldo conferido na Zenith (MX$)</b>
-            <label>Disponível<input name="valor" inputMode="decimal" required className="w-full" /></label>
-            <label>Em processamento<input name="valor2" inputMode="decimal" required defaultValue="0" className="w-full" /></label>
+            <b className="col-span-2">Saldo conferido na Zenith (MX$) <span className="text-xs text-ink-3 font-normal">o painel parte dele</span></b>
+            <label className="col-span-2">Disponível para saque<input name="valor" inputMode="decimal" required className="w-full" /></label>
+            <label>A liberar (processando)<input name="aLiberar" inputMode="decimal" defaultValue="0" className="w-full" /></label>
+            <label>até (última liberação)<input type="date" name="aLiberarAte" className="w-full" /></label>
+            <label>Reserva<input name="reserva" inputMode="decimal" defaultValue="0" className="w-full" /></label>
+            <label>até (última liberação)<input type="date" name="reservaAte" className="w-full" /></label>
+            <label className="col-span-2">Data e hora da conferência<input type="datetime-local" name="data" required defaultValue={paraInputLocal(agora, TZ)} className="w-full" /></label>
+          </FormGravar>
+          <FormGravar acao={registrarCaixa} className="card p-3 grid grid-cols-2 gap-2 text-sm" botao="Registrar antecipação">
+            <input type="hidden" name="tipo" value="antecipacao" /><input type="hidden" name="tz" value={TZ} />
+            <b className="col-span-2">Antecipação de recebíveis (MX$) <span className="text-xs text-ink-3 font-normal">a taxa vira custo financeiro</span></b>
+            <label>Bruto antecipado<input name="valor" inputMode="decimal" required className="w-full" /></label>
+            <label>Taxa<input name="valor2" inputMode="decimal" required className="w-full" /></label>
+            <label className="col-span-2">Data e hora<input type="datetime-local" name="data" required defaultValue={paraInputLocal(agora, TZ)} className="w-full" /></label>
+          </FormGravar>
+          <FormGravar acao={registrarCaixa} className="card p-3 grid grid-cols-2 gap-2 text-sm" botao="Registrar saque">
+            <input type="hidden" name="tipo" value="saque_zenith" /><input type="hidden" name="tz" value={TZ} />
+            <b className="col-span-2">Saque da Zenith <span className="text-xs text-ink-3 font-normal">a diferença para o câmbio do dia vira custo</span></b>
+            <label>MX$ debitado<input name="valor" inputMode="decimal" required className="w-full" /></label>
+            <label>R$ recebido no PIX<input name="valor2" inputMode="decimal" required className="w-full" /></label>
             <label className="col-span-2">Data e hora<input type="datetime-local" name="data" required defaultValue={paraInputLocal(agora, TZ)} className="w-full" /></label>
           </FormGravar>
           <FormGravar acao={registrarCaixa} className="card p-3 grid grid-cols-2 gap-2 text-sm" botao="Registrar saldo">
@@ -161,6 +171,18 @@ export default async function Parametros({ searchParams }: { searchParams: Promi
           </FormGravar>
         </div>
       ) : <div className="card p-3 text-sm text-ink-3">só quem edita registra</div>}
+      {edita && (
+        <details className="card p-3 text-sm">
+          <summary className="cursor-pointer font-semibold">Importar histórico de antecipações e saques (colar linhas)</summary>
+          <FormGravar acao={importarHistoricoCaixa} className="mt-2 flex flex-col gap-2" botao="Importar">
+            <label>Antecipações: <span className="text-ink-3">uma por linha, <code>data; bruto MX$; taxa MX$</code>, ex.: <code>2026-12-04 15:43; 3.128,74; 62,57</code></span>
+              <textarea name="antecipacoes" rows={5} className="w-full" /></label>
+            <label>Saques: <span className="text-ink-3">uma por linha, <code>data; MX$ debitado; R$ recebido</code>, ex.: <code>2026-12-08 00:49; 13.918,05; 3.821,39</code></span>
+              <textarea name="saques" rows={5} className="w-full" /></label>
+            <span className="text-xs text-ink-3">Horário de Brasília. Linha repetida não duplica; se alguma linha estiver errada, nada é gravado.</span>
+          </FormGravar>
+        </details>
+      )}
       <div className="card overflow-x-auto">
         <table className="tab">
           <thead><tr><th>Data</th><th>Registro</th><th className="text-right">Valor</th><th className="text-right">Segundo valor</th>{edita && <th />}</tr></thead>
@@ -168,9 +190,9 @@ export default async function Parametros({ searchParams }: { searchParams: Promi
             {regsCaixa.map((r) => (
               <tr key={r.id}>
                 <td className="num whitespace-nowrap">{fmtDataHora(r.data, TZ, "dd/MM/yy HH:mm")}</td>
-                <td>{r.tipo === "saque_zenith" ? "saque da Zenith" : r.tipo === "saldo_zenith" ? "saldo conferido na Zenith (disponível · em processamento)" : "fora da Zenith (conta da empresa · crédito no cartão)"}</td>
+                <td>{r.tipo === "saque_zenith" ? "saque da Zenith (MX$ debitado · R$ recebido)" : r.tipo === "antecipacao" ? "antecipação (bruto · taxa, MX$)" : r.tipo === "saldo_zenith" ? `saldo conferido na Zenith (disponível · em processamento${r.reservaAte ? `; reserva até ${String(r.reservaAte).split("-").reverse().join("/")}` : ""})` : "fora da Zenith (conta da empresa · crédito no cartão)"}</td>
                 <td className="text-right num">{r.moeda === "MXN" ? "MX$" : "R$"} {fmtNum(Number(r.valor))}</td>
-                <td className="text-right num">{r.valor2 != null ? `${r.moeda === "MXN" ? "MX$" : "R$"} ${fmtNum(Number(r.valor2))}` : "—"}</td>
+                <td className="text-right num">{r.valor2 != null ? `${r.tipo === "saque_zenith" ? "R$" : r.moeda === "MXN" ? "MX$" : "R$"} ${fmtNum(Number(r.valor2))}` : "—"}</td>
                 {edita && <td><form action={excluirRegistroCaixa} className="inline"><input type="hidden" name="id" value={r.id} /><button className="btn btn-mini">excluir</button></form></td>}
               </tr>
             ))}

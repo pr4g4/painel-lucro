@@ -15,7 +15,8 @@ import { vendasAgregadas, lancamentosAgregados, paraVendasCalc, paraLancamentosC
 import { funilDoPeriodo, propsSeletor, type Funil } from "@/lib/contexto";
 import { carregarCreditos, type Creditos } from "@/coletores/creditos";
 import { parametroVigente } from "@/lib/calculo";
-import { carregarCaixa, type Caixa } from "@/lib/caixa";
+import { carregarCaixa, lerRegistrosCaixa, type Caixa } from "@/lib/caixa";
+import { financeirosDe } from "@/lib/calculo/financeiros";
 import { carregarAtendimentos, blocoAtendimentos, type Atendimentos, type HistoricoAtendimentos } from "@/lib/atendimentos";
 
 export const ATALHOS_PRONTOS = ["hoje", "ontem", "7_dias", "marco_zero", "mes_atual", "ultimas_6h", "ultimas_24h"] as const;
@@ -102,11 +103,11 @@ async function lerExtras(gravarAtendimentos = true, entrada?: Entrada): Promise<
 /** Entrada direta (sem o cache do Next): usada pelo recálculo na coleta e pelos testes. */
 export async function entradaDireta(janelaPedida: Periodo): Promise<Entrada> {
   const janela = janelaUnica(janelaPedida);
-  const [parametros, v, l, manuais, cambio, custosFixos] = await Promise.all([
-    carregarParametros(), vendasAgregadas(janela.inicio, janela.fim), lancamentosAgregados(janela.inicio, janela.fim), carregarManuais(), carregarCambio(), carregarCustosFixos(),
+  const [parametros, v, l, manuais, cambio, custosFixos, registrosCaixa] = await Promise.all([
+    carregarParametros(), vendasAgregadas(janela.inicio, janela.fim), lancamentosAgregados(janela.inicio, janela.fim), carregarManuais(), carregarCambio(), carregarCustosFixos(), lerRegistrosCaixa(),
   ]);
   const mz = parametroVigente(parametros, "marco_zero", new Date());
-  return { periodo: janela, parametros, vendas: paraVendasCalc(v), lancamentos: paraLancamentosCalc(l), manuais, custosFixos, opcoes: { tz: TZ, incluirHistorico: false, incluirManuais: true, cambio, marcoZero: mz ? new Date(mz.valor) : new Date(MARCO_PADRAO) } };
+  return { periodo: janela, parametros, vendas: paraVendasCalc(v), lancamentos: paraLancamentosCalc(l), manuais, custosFixos, financeiros: financeirosDe(registrosCaixa, cambio), opcoes: { tz: TZ, incluirHistorico: false, incluirManuais: true, cambio, marcoZero: mz ? new Date(mz.valor) : new Date(MARCO_PADRAO) } };
 }
 
 /**

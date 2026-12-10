@@ -45,22 +45,43 @@ export async function excluirCustoFixo(form: FormData) {
   await depois();
 }
 
-/** Caixa: saque da Zenith, saldo conferido na Zenith (MXN) e saldo fora da Zenith (conta da empresa + crédito no cartão, BRL). */
+/** Caixa: saque da Zenith (MX$ debitado + R$ recebido no PIX), antecipação (bruto e taxa em MX$), saldo conferido na Zenith (MX$: disponível, a liberar e reserva com as datas) e saldo fora da Zenith (R$). */
 export async function registrarCaixa(_prev: EstadoGravar, form: FormData): Promise<EstadoGravar> {
   try {
-    const s = await exigirSessao("edita"); void s;
+    await exigirSessao("edita");
     const tipo = String(form.get("tipo"));
-    if (!["saque_zenith", "saldo_zenith", "saldo_fora"].includes(tipo)) throw new Error("tipo inválido");
+    if (!["saque_zenith", "saldo_zenith", "saldo_fora", "antecipacao"].includes(tipo)) throw new Error("tipo inválido");
     const tz = String(form.get("tz") || "America/Sao_Paulo");
     const data = fromZonedTime(String(form.get("data") ?? ""), tz); if (Number.isNaN(data.getTime())) throw new Error("data inválida");
-    const valor = numSimples(form.get("valor")); if (!Number.isFinite(valor) || valor < 0) throw new Error("valor inválido");
-    const v2 = String(form.get("valor2") ?? "").trim(); const valor2 = v2 === "" ? (tipo === "saque_zenith" ? null : 0) : numSimples(form.get("valor2"));
-    if (valor2 != null && (!Number.isFinite(valor2) || valor2 < 0)) throw new Error("segundo valor inválido");
-    const moeda = tipo === "saldo_zenith" ? "MXN" : tipo === "saldo_fora" ? "BRL" : (form.get("moeda") === "BRL" ? "BRL" : "MXN");
-    await db.insert(schema.caixaRegistros).values({ tipo, data, valor: String(valor), valor2: valor2 == null ? null : String(valor2), moeda, observacao: String(form.get("observacao") ?? "").trim() || null });
+    const opc = (campo: string) => { const t = String(form.get(campo) ?? "").trim(); if (t === "") return null; const n = numSimples(form.get(campo)); if (!Number.isFinite(n) || n < 0) throw new Error(`valor inválido em ${campo}`); return n; };
+    const valor = opc("valor"); if (valor == null) throw new Error("informe o valor");
+    let valor2 = opc("valor2"); let aLiberar: number | null = null, reserva: number | null = null, aLiberarAte: string | null = null, reservaAte: string | null = null;
+    if (tipo === "saldo_zenith") {
+      aLiberar = opc("aLiberar"); reserva = opc("reserva");
+      aLiberarAte = dataIso(String(form.get("aLiberarAte") ?? "")); reservaAte = dataIso(String(form.get("reservaAte") ?? ""));
+      valor2 = (aLiberar ?? 0) + (reserva ?? 0); // em processamento = a liberar + reserva
+    }
+    if (tipo === "antecipacao" && valor2 == null) throw new Error("informe a taxa da antecipação (MX$)");
+    const moeda = tipo === "saldo_fora" ? "BRL" : tipo === "saque_zenith" && form.get("moeda") === "BRL" ? "BRL" : "MXN";
+    await db.insert(schema.caixaRegistros).values({
+      tipo, data, valor: String(valor), valor2: valor2 == null ? null : String(valor2), moeda, observacao: String(form.get("observacao") ?? "").trim() || null,
+      aLiberar: aLiberar == null ? null : String(aLiberar), aLiberarAte, reserva: reserva == null ? null : String(reserva), reservaAte,
+    });
     await depois();
     return { ok: true, mensagem: "Registrado." };
   } catch (e) { return { ok: false, mensagem: `Não gravou: ${e instanceof Error ? e.message : String(e)}` }; }
+}
+/** Cola o histórico de antecipações e saques (ver src/lib/caixa-import.ts para o formato). */
+export async function importarHistoricoCaixa(_prev: EstadoGravar, form: FormData): Promise<EstadoGravar> {
+  try {
+    await exigirSessao("edita");
+    const { lerLinhasCaixa, gravarHistoricoCaixa } = await import("@/lib/caixa-import");
+    const ant = lerLinhasCaixa(String(form.get("antecipacoes") ?? "")), saq = lerLinhasCaixa(String(form.get("saques") ?? ""));
+    if (!ant.length && !saq.length) throw new Error("cole pelo menos uma linha");
+    const a = await gravarHistoricoCaixa("antecipacao", ant), q = await gravarHistoricoCaixa("saque_zenith", saq);
+    await depois();
+    return { ok: true, mensagem: `Antecipações: ${a.novas} novas, ${a.repetidas} já existiam. Saques: ${q.novas} novos, ${q.repetidas} já existiam.` };
+  } catch (e) { return { ok: false, mensagem: `Não gravou nada: ${e instanceof Error ? e.message : String(e)}` }; }
 }
 export async function excluirRegistroCaixa(form: FormData) {
   await exigirSessao("edita");

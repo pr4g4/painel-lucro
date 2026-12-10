@@ -87,6 +87,7 @@ export type Entrada = {
   vendas: VendaCalc[];
   lancamentos: LancamentoCalc[];
   manuais: ManualCalc[];
+  financeiros?: import("./financeiros").FinanceiroCalc[]; // antecipações (taxas) e saques (câmbio no saque, PIX recebido), dos registros de caixa
   custosFixos?: import("./fixos").CustoFixoCalc[]; // custos fixos recorrentes (lista em /parametros), diluídos por dia
   opcoes: OpcoesCalculo;
 };
@@ -122,6 +123,9 @@ export type ResultadoDRE = {
     tiktokComImposto: number;
     anunciosComImposto: number; // Meta + TikTok, com imposto
     zapdata: number;
+    taxasFinanceiras: number; // taxas de antecipação de recebíveis no período (já dentro de custosTotais)
+    cambioSaque: number; // câmbio no saque no período: MX$ × PTAX do dia − R$ recebido no PIX (já dentro de custosTotais)
+    recebidoPix: number; // R$ que de fato saiu da Zenith em PIX no período (informativo)
     custosFixos: number; // lista de custos fixos recorrentes (inclui o ZapData migrado), já dentro de custosTotais
     ia: number;
     iaKie: number;

@@ -30,12 +30,12 @@ describe.skipIf(!process.env.DATABASE_URL)("caixa e custos fixos no banco local 
       { tipo: "saldo_fora", data: new Date("2026-12-10T12:00:00Z"), valor: "500", valor2: "250", moeda: "BRL" },
     ]);
     const c2 = (await carregarCaixa(agora, params, () => 0.3, 0.3))!;
-    expect(c2.zenith.disponivel).toBeCloseTo(300 + 90 - 15, 6); expect(c2.zenith.retido).toBeCloseTo(100, 6);
-    expect(c2.fora).toMatchObject({ conta: 500, cartao: 250 }); expect(c2.total).toBeCloseTo(300 + 90 - 15 + 100 + 750, 6); expect(c2.livre).toBeCloseTo(375 + 750, 6);
+    expect(c2.zenith.disponivel).toBeCloseTo(435, 6); // (1000 conferido + 200 em processamento liberado em 09/12 + 300 da venda de 08/12 − 50 sacado) × 0,3 expect(c2.zenith.retido).toBeCloseTo(100, 6);
+    expect(c2.fora).toMatchObject({ conta: 500, cartao: 250 }); expect(c2.total).toBeCloseTo(435 + 100 + 750, 6); expect(c2.livre).toBeCloseTo(435 + 750, 6);
     // reembolso depois da conferência tira do disponível
     await db.execute(sql`update vendas set status = 'reembolsada', reembolsada_em = '2026-12-09T20:00:00Z' where id_origem = 'a'`);
     const c3 = (await carregarCaixa(agora, params, () => 0.3, 0.3))!;
-    expect(c3.zenith.disponivel).toBeCloseTo(300 + 90 - 15 - 100, 6);
+    expect(c3.zenith.disponivel).toBeCloseTo(335, 6);
   });
 
   it("custos fixos: ZapData migra do lançamento manual (pausado) e os demais são cadastrados UMA vez; apagar um não o recria", async () => {
@@ -54,5 +54,19 @@ describe.skipIf(!process.env.DATABASE_URL)("caixa e custos fixos no banco local 
     expect(await semearCustosFixos()).toEqual([]); // segunda vez: nada
     await db.execute(sql`delete from custos_fixos where nome = 'HeyGen'`);
     await semearCustosFixos(); expect((await db.select().from(schema.custosFixos)).some((c) => c.nome === "HeyGen")).toBe(false);
+  });
+
+  it("importação por colagem: antecipações e saques; linha repetida não duplica; linha inválida não grava nada", async () => {
+    const { lerLinhasCaixa, gravarHistoricoCaixa } = await import("../src/lib/caixa-import");
+    await db.execute(sql`delete from caixa_registros`);
+    const ant = lerLinhasCaixa("2026-12-04 15:43; 3.100,50; 62\n# comentário\n01/12/2026 17:33; 16100,00; 320,5");
+    const saq = lerLinhasCaixa("2026-12-08 00:49; 13.900,00; 3.800,25");
+    expect(ant).toHaveLength(2); expect(ant[0].data.toISOString()).toBe("2026-12-04T18:43:00.000Z"); expect(ant[1].a).toBe(16100);
+    expect(await gravarHistoricoCaixa("antecipacao", ant)).toEqual({ novas: 2, repetidas: 0 });
+    expect(await gravarHistoricoCaixa("saque_zenith", saq)).toEqual({ novas: 1, repetidas: 0 });
+    expect(await gravarHistoricoCaixa("antecipacao", ant)).toEqual({ novas: 0, repetidas: 2 });
+    const r = await db.select().from(schema.caixaRegistros);
+    expect(r).toHaveLength(3); expect(r.find((x) => x.tipo === "saque_zenith")).toMatchObject({ valor: "13900.00", valor2: "3800.25", moeda: "MXN" });
+    expect(() => lerLinhasCaixa("2026-12-04 15:43; 3100")).toThrow(/linha 1/); expect(() => lerLinhasCaixa("ontem; 1; 2")).toThrow(/data inválida/);
   });
 });
