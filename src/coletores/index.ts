@@ -67,6 +67,13 @@ export async function coletarTudo(): Promise<ResultadoColeta[]> {
   for (const f of FONTES) { const t0 = Date.now(); const r = await coletar(f); out.push({ ...r, detalhe: { ...(r.detalhe ?? {}), duracaoMs: Date.now() - t0 } }); }
   try { const { verificarSaldos } = await import("./creditos"); await verificarSaldos(); } catch { /* alerta de saldo não derruba a coleta */ }
   try { const { processarAlertas } = await import("@/alertas/motor"); const r = await processarAlertas(); out.push({ fonte: "alertas", ok: r.erros.length === 0, registros: r.enviados.length, erro: r.erros.join(" | ") || undefined, detalhe: { provedor: r.provedor, configurado: r.configurado, faltando: r.faltando } }); } catch { /* nunca derruba a coleta */ }
+  // custos fixos ainda sem valor ("preencher valor"): aviso em /avisos até alguém preencher
+  try {
+    const { carregarCustosFixos } = await import("@/lib/dados"); const { resolverAvisos } = await import("./base");
+    const sem = (await carregarCustosFixos()).filter((c) => c.ativo && !(c.valor > 0)).map((c) => c.nome);
+    if (sem.length) await abrirAviso("custos_fixos_sem_valor", null, `Custos fixos sem valor (preencher em Parâmetros): ${sem.join(", ")}. Enquanto estiver 0, não entra no lucro.`);
+    else await resolverAvisos("", "custos_fixos_sem_valor");
+  } catch { /* lista ainda não existe (migração pendente) */ }
   // vendas gravadas com moeda diferente da do evento (22/11): corrige uma vez; sem taxa, ficam fora da receita com aviso
   try { const { corrigirMoedasVendas } = await import("./zenith-aplicar"); const r = await corrigirMoedasVendas(); if (r.corrigidas.length || r.aguardandoCambio.length) out.push({ fonte: "moedas", ok: true, registros: r.corrigidas.length, detalhe: r }); }
   catch (e) { out.push({ fonte: "moedas", ok: false, registros: 0, erro: e instanceof Error ? e.message : String(e) }); }

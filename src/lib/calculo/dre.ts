@@ -2,6 +2,7 @@ import type { Entrada, LinhaDRE, ResultadoDRE, VendaCalc, LancamentoCalc, Period
 import { numeroVigente, textoVigente, fatorImpostoMeta } from "./parametros";
 import { dentro } from "./periodo";
 import { valorBrlNoPeriodo } from "./recorrentes";
+import { custosFixosNoPeriodo } from "./fixos";
 
 const soma = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const qtd = (xs: { quantidade?: number }[]) => soma(xs.map((x) => x.quantidade ?? 1)); // linhas agregadas valem por várias
@@ -98,10 +99,15 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
   const entradasItens = op.incluirManuais ? itens.filter((i) => i.m.tipo === "entrada") : [];
   const entradasManuais = soma(entradasItens.map((i) => i.brl));
 
+  // ---------- Custos fixos recorrentes (lista em /parametros; ZapData, Claude, etc.), diluídos por dia; USD com câmbio do dia + IOF do cartão ----------
+  const fixos = custosFixosNoPeriodo(e.custosFixos ?? [], p, op.tz, op.cambio, (d) => numeroVigente(params, "iof_cartao_pct", d, 3.5));
+  for (const f of fixos) if (f.indisponivel) avisos.push(`Custo fixo "${f.nome}": ${f.indisponivel}`);
+  const custosFixos = soma(fixos.map((f) => f.brl));
+
   const iaTotal = iaKie + iaOpenai + iaManual;
 
   // ---------- Lucro ----------
-  const custosTotais = anunciosComImposto + zapdata + iaTotal + operacao;
+  const custosTotais = anunciosComImposto + zapdata + custosFixos + iaTotal + operacao;
   const lucroBruto = receitaLiquida - custosTotais + entradasManuais;
 
   // Imposto sobre lucro: parâmetro vigente no FIM do período (período fechado usa a regra daquele momento)
@@ -158,6 +164,7 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
       L("tiktok_com_imposto", "TikTok com imposto (soma das duas acima)", -tiktokComImposto, 2, { informativo: true, filhos: filhos(tiktokPorFrente, "tiktok_frente") }),
     ] : []),
     L("zapdata", "(−) ZapData diluído", -zapdata, 1),
+    L("custos_fixos", "(−) Custos fixos", -custosFixos, 1, { filhos: [...fixos].sort((a, b) => b.brl - a.brl).map((f) => L(`custos_fixos:${f.nome}`, f.semValor ? `${f.nome} (preencher valor)` : f.nome, -f.brl, 2)) }),
     L("ia", "(−) IA", -iaTotal, 1, {
       filhos: [L("ia:kie", "kie.ai", -iaKie, 2), L("ia:openai", "OpenAI", -iaOpenai, 2), ...(iaManual ? [L("ia:manual", "IA (manual)", -iaManual, 2)] : [])],
     }),
@@ -176,7 +183,7 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
     linhas,
     totais: {
       receitaBrutaMxn, receitaBrutaBrl, taxaZenithPct, taxaZenithFixa, cambioZenith, reembolsos, receitaLiquida,
-      metaExibido, metaImposto, metaComImposto, tiktokExibido, tiktokImposto, tiktokComImposto, anunciosComImposto, zapdata, ia: iaTotal, iaKie, iaOpenai, iaManual, operacao, entradasManuais,
+      metaExibido, metaImposto, metaComImposto, tiktokExibido, tiktokImposto, tiktokComImposto, anunciosComImposto, zapdata, custosFixos, ia: iaTotal, iaKie, iaOpenai, iaManual, operacao, entradasManuais,
       custosTotais, lucroBruto, impostoLucro, lucroLiquido, porSocio: lucroLiquido / 2,
       reservaRetida, pendentesQtd: qtd(pendentes), pendentesValor, numVendas, numReembolsos: qtd(reembolsadasNoPeriodo),
     },

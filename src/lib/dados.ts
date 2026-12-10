@@ -14,6 +14,7 @@ import {
   type ManualCalc, type CambioFn, type OpcoesCalculo, type ResultadoDRE,
 } from "@/lib/calculo";
 import { parametroVigente } from "@/lib/calculo";
+import type { CustoFixoCalc } from "@/lib/calculo/fixos";
 
 const n = (x: string | number | null | undefined) => (x == null ? 0 : Number(x));
 
@@ -84,6 +85,18 @@ export async function carregarLancamentos(janela: Periodo): Promise<LancamentoCa
   return rows.map((r) => ({ ...r, valorBrl: n(r.valorBrl), valorOriginal: n(r.valorOriginal) }));
 }
 
+/** Custos fixos recorrentes (tabela pequena; o motor filtra os ativos). */
+export async function carregarCustosFixos(): Promise<CustoFixoCalc[]> {
+  try {
+    const rows = await executar((d) => d.select().from(schema.custosFixos), PRAZO_PAGINA_MS, "custos fixos");
+    return rows.map((c) => ({ id: c.id, nome: c.nome, valor: n(c.valor), moeda: c.moeda, periodicidade: c.periodicidade === "anual" ? "anual" : "mensal", diaCobranca: c.diaCobranca, inicio: String(c.inicio), fim: c.fim ? String(c.fim) : null, ativo: c.ativo }));
+  } catch (e) {
+    // tabela ainda não criada (migração 0009 pendente): cálculo segue sem a lista; o aviso de migração já aparece
+    if (/custos_fixos/.test(String(e instanceof Error ? `${e.message} ${(e as { cause?: Error }).cause?.message ?? ""}` : e))) return [];
+    throw e;
+  }
+}
+
 export async function carregarManuais(): Promise<ManualCalc[]> {
   const rows = await executar((d) => d.select({ m: schema.lancamentosManuais, cat: schema.categorias })
     .from(schema.lancamentosManuais).leftJoin(schema.categorias, eq(schema.categorias.id, schema.lancamentosManuais.categoriaId)), PRAZO_PAGINA_MS, "lançamentos manuais");
@@ -100,18 +113,18 @@ export async function montarEntrada(periodo: Periodo, op: OpcoesConsulta): Promi
   const [vendas, lancamentos, manuais, cambio, mz] = await Promise.all([
     carregarVendas(periodo), carregarLancamentos(periodo), carregarManuais(), carregarCambio(), marcoZero(parametros),
   ]);
-  return { periodo, parametros, vendas, lancamentos, manuais, opcoes: { ...op, cambio, marcoZero: mz } };
+  return { periodo, parametros, vendas, lancamentos, manuais, custosFixos: await carregarCustosFixos(), opcoes: { ...op, cambio, marcoZero: mz } };
 }
 
 /** Usado por /api/resumo e testes (fora do cache do Next): mesma entrada agregada, só com a memória da instância. */
 export async function calcularPeriodoComAnterior(periodo: Periodo, op: OpcoesConsulta): Promise<{ atual: ResultadoDRE; anterior: ResultadoDRE; temBaseAnterior: boolean }> {
   const ant = periodoAnterior(periodo, op.tz);
   const janela = janelaUnica({ inicio: new Date(Math.min(periodo.inicio.getTime(), ant.inicio.getTime())), fim: periodo.fim });
-  const [parametros, v, l, manuais, cambio] = await Promise.all([
-    carregarParametros(), vendasAgregadas(janela.inicio, janela.fim), lancamentosAgregados(janela.inicio, janela.fim), carregarManuais(), carregarCambio(),
+  const [parametros, v, l, manuais, cambio, custosFixos] = await Promise.all([
+    carregarParametros(), vendasAgregadas(janela.inicio, janela.fim), lancamentosAgregados(janela.inicio, janela.fim), carregarManuais(), carregarCambio(), carregarCustosFixos(),
   ]);
   const mz = parametroVigente(parametros, "marco_zero", new Date());
-  const e: Entrada = { periodo: janela, parametros, vendas: paraVendasCalc(v), lancamentos: paraLancamentosCalc(l), manuais, opcoes: { ...op, cambio, marcoZero: mz ? new Date(mz.valor) : MARCO_PADRAO } };
+  const e: Entrada = { periodo: janela, parametros, vendas: paraVendasCalc(v), lancamentos: paraLancamentosCalc(l), manuais, custosFixos, opcoes: { ...op, cambio, marcoZero: mz ? new Date(mz.valor) : MARCO_PADRAO } };
   const atual = calcularDRE({ ...e, periodo });
   const anterior = calcularDRE({ ...e, periodo: ant });
   const temBaseAnterior = anterior.totais.numVendas > 0 || anterior.totais.custosTotais > 0;
@@ -160,6 +173,7 @@ const TTL_PEQUENO = 10 * 60_000; // parâmetros, categorias, manuais e câmbio: 
 export const PRAZO_PAGINA_MS = 6000; // consulta que alimenta tela: 6 s; passou disso, mostra o último valor bom (memória) ou o esqueleto
 const parametrosCache = unstable_cache(() => lembrar("parametros", async () => (await carregarParametros()).map((p) => ({ ...p, vigenciaInicio: p.vigenciaInicio.toISOString(), vigenciaFim: p.vigenciaFim?.toISOString() ?? null })), { ttlMs: TTL_PEQUENO, swr: true, vazioEhErro: true, rotulo: "parâmetros" }), ["parametros"], { revalidate: 60, tags: [TAG_DADOS] });
 const manuaisCache = unstable_cache(() => lembrar("manuais", async () => (await carregarManuais()).map((m) => ({ ...m, comecaEm: m.comecaEm.toISOString(), terminaEm: m.terminaEm?.toISOString() ?? null })), { ttlMs: TTL_PEQUENO, swr: true, rotulo: "lançamentos manuais" }), ["manuais"], { revalidate: 60, tags: [TAG_DADOS] });
+const custosFixosCache = unstable_cache(() => lembrar("custosFixos", () => carregarCustosFixos(), { ttlMs: TTL_PEQUENO, swr: true, rotulo: "custos fixos" }), ["custos-fixos"], { revalidate: 60, tags: [TAG_DADOS] });
 const cambioCache = unstable_cache(() => lembrar("cambio", async () => {
   const rows = await executar((d) => d.select().from(schema.cambio).orderBy(asc(schema.cambio.dia)), PRAZO_PAGINA_MS, "câmbio");
   return rows.map((r) => ({ dia: r.dia, par: r.par, taxa: Number(r.taxa) }));
@@ -215,9 +229,10 @@ export async function montarEntradaAmpla(janelaPedida: Periodo, op: OpcoesConsul
   const ini = janela.inicio.toISOString(), fim = janela.fim.toISOString();
   // parâmetros primeiro e sozinhos: são obrigatórios e minúsculos; não podem esperar na fila atrás das leituras grandes
   const parametrosS = await parametrosCache().catch((e) => { console.error("[dados] parâmetros indisponíveis:", e); throw new Error("parâmetros indisponíveis: o banco demorou a responder e não há cópia na memória; tente de novo em instantes"); });
-  const [agregados, manuaisS, cambioS] = await Promise.all([
+  const [agregados, manuaisS, custosFixos, cambioS] = await Promise.all([
     seguro(lembrar(`entrada:${ini}:${fim}`, () => entradaAgregadaCache(ini, fim), { ttlMs: 30_000, swr: true, rotulo: "vendas e lançamentos" }), null, "vendas e lançamentos"),
     seguro(manuaisCache(), [] as Serial<ManualCalc>[], "lançamentos manuais"),
+    seguro(custosFixosCache(), [] as CustoFixoCalc[], "custos fixos"),
     seguro(cambioCache(), [] as { dia: string; par: string; taxa: number }[], "câmbio"),
   ]);
   if (parametrosS.length === 0) throw new Error("parâmetros indisponíveis: a consulta voltou vazia");
@@ -227,7 +242,7 @@ export async function montarEntradaAmpla(janelaPedida: Periodo, op: OpcoesConsul
   const manuais: ManualCalc[] = manuaisS.map((m) => ({ ...m, comecaEm: new Date(m.comecaEm), terminaEm: dataOuNull(m.terminaEm) }));
   const cambio = cambioDeLinhas(cambioS);
   const mz = parametroVigente(parametros, "marco_zero", new Date());
-  return { periodo: janela, parametros, vendas, lancamentos, manuais, opcoes: { ...op, cambio, marcoZero: mz ? new Date(mz.valor) : MARCO_PADRAO } };
+  return { periodo: janela, parametros, vendas, lancamentos, manuais, custosFixos, opcoes: { ...op, cambio, marcoZero: mz ? new Date(mz.valor) : MARCO_PADRAO } };
 }
 
 export { lte, db };

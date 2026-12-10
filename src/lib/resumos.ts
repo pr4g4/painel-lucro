@@ -10,11 +10,12 @@ import { db, schema, executar } from "@/db";
 import { lembrar } from "@/lib/memoria";
 import { calcularDRE, lucroAcumulado, periodoAnterior, resolverAtalho, type Entrada, type Periodo, type ResultadoDRE, type SaldoIA } from "@/lib/calculo";
 import { lerPeriodo, type Params, type EstadoPeriodo } from "@/lib/periodo-url";
-import { montarEntradaAmpla, ultimasColetas, avisosAbertos, carregarParametros, carregarManuais, carregarCambio, janelaUnica, TAG_DADOS, type EstadoColeta } from "@/lib/dados";
+import { montarEntradaAmpla, ultimasColetas, avisosAbertos, carregarParametros, carregarManuais, carregarCustosFixos, carregarCambio, janelaUnica, TAG_DADOS, type EstadoColeta } from "@/lib/dados";
 import { vendasAgregadas, lancamentosAgregados, paraVendasCalc, paraLancamentosCalc } from "@/lib/agregados";
 import { funilDoPeriodo, propsSeletor, type Funil } from "@/lib/contexto";
 import { carregarCreditos, type Creditos } from "@/coletores/creditos";
 import { parametroVigente } from "@/lib/calculo";
+import { carregarCaixa, type Caixa } from "@/lib/caixa";
 import { carregarAtendimentos, blocoAtendimentos, type Atendimentos, type HistoricoAtendimentos } from "@/lib/atendimentos";
 
 export const ATALHOS_PRONTOS = ["hoje", "ontem", "7_dias", "marco_zero", "mes_atual", "ultimas_6h", "ultimas_24h"] as const;
@@ -30,6 +31,8 @@ export type ResumoInicial = {
   periodo: { inicio: string; fim: string }; anterior: { inicio: string; fim: string };
   totais: Totais; totaisAnterior: Totais; temBaseAnterior: boolean; avisosCalculo: string[];
   funil: Funil; funilAnterior: Funil;
+  caixa?: Caixa | null; // caixa de agora (Zenith disponível/retido, fora da Zenith), independe do período
+  custosFixosSemValor?: string[]; // itens da lista de custos fixos ainda com valor 0 ("preencher valor")
   atendimentos?: Atendimentos | null; // atendimentos por número no período escolhido (hoje/ontem: total do dia; vários dias: média por dia), Meta e ZapData quando existir
   vendasPorMoeda: { moeda: string; aprovadas: number; geradas: number }[]; // por moeda da venda (país), no período
   acum: { gran: "hora" | "dia"; pontos: { rotulo: string; valor: number; acumulado: number }[] };
@@ -42,7 +45,7 @@ export type ResumoInicial = {
   kieUso7dUsd: number; // uso da kie.ai nos últimos 7 dias: zero = selo escondido na inicial
   problemas: string[];
 };
-export type Extras = { coletas: Map<string, EstadoColeta>; avisosTipos: string[]; creditos: Creditos | null; atendHist?: HistoricoAtendimentos | null };
+export type Extras = { coletas: Map<string, EstadoColeta>; avisosTipos: string[]; creditos: Creditos | null; atendHist?: HistoricoAtendimentos | null; caixa?: Caixa | null };
 
 /** Monta o resumo de um estado de período a partir da entrada (pura: nada de banco). */
 export function montarResumo(entrada: Entrada, estado: EstadoPeriodo, extras: Extras, problemas: string[], calculadoEm = new Date()): ResumoInicial {
@@ -63,6 +66,8 @@ export function montarResumo(entrada: Entrada, estado: EstadoPeriodo, extras: Ex
     totais: atual.totais, totaisAnterior: anterior.totais, temBaseAnterior, avisosCalculo: atual.avisos,
     funil: funilDoPeriodo(entrada, estado.periodo, op.incluirHistorico), funilAnterior: funilDoPeriodo(entrada, estado.anterior, op.incluirHistorico),
     acum: { gran: acum.gran, pontos: acum.pontos.map((p) => ({ rotulo: p.rotulo, valor: p.valor, acumulado: p.acumulado })) },
+    caixa: extras.caixa ?? null,
+    custosFixosSemValor: (entrada.custosFixos ?? []).filter((c) => c.ativo && !(c.valor > 0)).map((c) => c.nome),
     atendimentos: extras.atendHist ? blocoAtendimentos(extras.atendHist, estado.periodo, estado.agora) : null,
     vendasPorMoeda: vendasPorMoeda(entrada, estado.periodo, op.incluirHistorico),
     acumAnterior: acumAnt.pontos.map((p) => ({ rotulo: p.rotulo, valor: p.valor, acumulado: p.acumulado })),
@@ -81,25 +86,27 @@ function temDados(e: Entrada, p: Periodo, incluirHistorico: boolean): boolean {
 }
 
 /** Extras (coletas, avisos, créditos) lidos uma vez por recálculo. Nunca derrubam o resumo. */
-async function lerExtras(gravarAtendimentos = true): Promise<{ extras: Extras; problemas: string[] }> {
+async function lerExtras(gravarAtendimentos = true, entrada?: Entrada): Promise<{ extras: Extras; problemas: string[] }> {
   const problemas: string[] = [];
-  const [coletas, avisos, creditos, atendHist] = await Promise.all([
+  const agoraCaixa = new Date();
+  const [coletas, avisos, creditos, atendHist, caixa] = await Promise.all([
     ultimasColetas().catch((e) => { problemas.push(`coletas: dado indisponível (${e instanceof Error ? e.message : e})`); return new Map<string, EstadoColeta>(); }),
     avisosAbertos().catch(() => []),
     carregarCreditos().catch(() => null),
     carregarAtendimentos(new Date(), { gravar: gravarAtendimentos }).catch((e) => { console.warn("[atendimentos]", e instanceof Error ? e.message : e); return null; }),
+    entrada ? carregarCaixa(agoraCaixa, entrada.parametros, entrada.opcoes.cambio, entrada.opcoes.cambio("MXNBRL", agoraCaixa)).catch((e) => { console.warn("[caixa]", e instanceof Error ? e.message : e); return null; }) : Promise.resolve(null),
   ]);
-  return { extras: { coletas, avisosTipos: [...new Set(avisos.map((a) => a.tipo))], creditos, atendHist }, problemas };
+  return { extras: { coletas, avisosTipos: [...new Set(avisos.map((a) => a.tipo))], creditos, atendHist, caixa }, problemas };
 }
 
 /** Entrada direta (sem o cache do Next): usada pelo recálculo na coleta e pelos testes. */
 export async function entradaDireta(janelaPedida: Periodo): Promise<Entrada> {
   const janela = janelaUnica(janelaPedida);
-  const [parametros, v, l, manuais, cambio] = await Promise.all([
-    carregarParametros(), vendasAgregadas(janela.inicio, janela.fim), lancamentosAgregados(janela.inicio, janela.fim), carregarManuais(), carregarCambio(),
+  const [parametros, v, l, manuais, cambio, custosFixos] = await Promise.all([
+    carregarParametros(), vendasAgregadas(janela.inicio, janela.fim), lancamentosAgregados(janela.inicio, janela.fim), carregarManuais(), carregarCambio(), carregarCustosFixos(),
   ]);
   const mz = parametroVigente(parametros, "marco_zero", new Date());
-  return { periodo: janela, parametros, vendas: paraVendasCalc(v), lancamentos: paraLancamentosCalc(l), manuais, opcoes: { tz: TZ, incluirHistorico: false, incluirManuais: true, cambio, marcoZero: mz ? new Date(mz.valor) : new Date(MARCO_PADRAO) } };
+  return { periodo: janela, parametros, vendas: paraVendasCalc(v), lancamentos: paraLancamentosCalc(l), manuais, custosFixos, opcoes: { tz: TZ, incluirHistorico: false, incluirManuais: true, cambio, marcoZero: mz ? new Date(mz.valor) : new Date(MARCO_PADRAO) } };
 }
 
 /**
@@ -110,7 +117,7 @@ export async function recalcularResumos(agora = new Date()): Promise<{ gravados:
   const t0 = Date.now();
   const marcoTudo = resolverAtalho("marco_zero", agora, new Date(MARCO_PADRAO), TZ).periodo;
   const entrada = await entradaDireta({ inicio: new Date(Math.min(marcoTudo.inicio.getTime(), periodoAnterior(marcoTudo, TZ).inicio.getTime())), fim: agora });
-  const { extras, problemas } = await lerExtras();
+  const { extras, problemas } = await lerExtras(true, entrada);
   const linhas: { chave: string; calculadoEm: Date; dados: unknown }[] = [];
   for (const atalho of ATALHOS_PRONTOS) {
     const estado = lerPeriodo({ p: atalho }, entrada.opcoes.marcoZero, agora);
@@ -158,7 +165,7 @@ export async function resumoDaInicial(sp: Params): Promise<{ r: ResumoInicial; e
   const janela: Periodo = { inicio: new Date(Math.min(estado.periodo.inicio.getTime(), estado.anterior.inicio.getTime())), fim: estado.periodo.fim };
   const entrada = await montarEntradaAmpla(janela, { tz: estado.tz, incluirHistorico: estado.incluirHistorico, incluirManuais: estado.incluirManuais }, problemas);
   estado = lerPeriodo(sp, entrada.opcoes.marcoZero);
-  const { extras, problemas: p2 } = await lerExtras(false); // período fora do padrão: lê, mas não grava o histórico
+  const { extras, problemas: p2 } = await lerExtras(false, entrada); // período fora do padrão: lê, mas não grava o histórico
   if (pronto) void recalcularResumos().catch(() => {}); // deixa pronto para a próxima abertura
   return { r: montarResumo(entrada, estado, extras, [...problemas, ...p2]), estado, origem: "vivo" };
 }

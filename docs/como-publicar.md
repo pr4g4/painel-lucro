@@ -55,6 +55,7 @@ Antes de começar, tenha à mão: seu login do GitHub (onde está o repositório
 ## Migrações posteriores (o app aplica sozinho; rodar à mão só se a faixa vermelha pedir)
 - 0005 (06/11): coluna `campanhas.orcamento_tipo` ("dia" ou "vitalicio").
 - 0006 (13/11): tabela `resumos` (resumos prontos da inicial).
+- 0009 (10/12): tabelas `custos_fixos` e `caixa_registros`.
 - 0008 (01/12): tabela `atendimentos_dia` (histórico diário de atendimentos por número, Meta).
 - 0007 (30/11): tabela `contatos_novos` (contatos novos por número, ZapData por webhook; desligado até existir `ZAPDATA_WEBHOOK_SECRET`).
 Desde 02/11 toda coleta começa conferindo o banco e aplica sozinha o que faltar (CREATE TABLE / ALTER ... IF NOT EXISTS). Só se o banco recusar aparece a faixa "Migração X pendente"; aí sim rode o arquivo abaixo no SQL Editor.

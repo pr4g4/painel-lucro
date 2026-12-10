@@ -145,6 +145,23 @@ body[data-carregando] main > *:not(.inicial), body[data-carregando] .inicial > :
 .blocos-1 { grid-template-columns: 1fr; }
 @media (min-width: 768px) { .blocos-1 { grid-template-columns: 1fr; } }
 .bloco-linha { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.bloco-aviso { font-size: 12px; margin-top: 4px; color: var(--warn); font-weight: 500; }
+.caixa { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.cx-topo { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 14px; }
+.cx-total { font-size: 15px; font-weight: 600; }
+.cx-mx { color: var(--text-3); font-size: 12px; font-weight: 500; }
+.cx-duas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cx-card { border-radius: 12px; padding: 10px 12px; background: var(--surface-2); min-width: 0; }
+.cx-livre .cx-v { color: var(--pos); } .cx-preso .cx-v { color: var(--warn); }
+.cx-k { font-size: 12px; color: var(--text-2); font-weight: 500; }
+.cx-v { font-size: clamp(1.1rem, 4.2vw, 1.4rem); font-weight: 700; letter-spacing: -.02em; white-space: nowrap; }
+.cx-linhas { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.cx-linha { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.cx-linha > span:first-child { color: var(--text-2); min-width: 0; }
+.cx-linha > span:last-child { text-align: right; white-space: nowrap; }
+.cx-sub { font-size: 12px; color: var(--text-3); }
+.cx-nota { font-size: 11px; line-height: 1.4; color: var(--text-3); }
+.cx-nota b.pos { color: var(--pos); } .cx-nota b.neg { color: var(--neg); }
 .bloco-empate { font-size: 14px; }
 .atendimentos { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .at-titulo { font-size: 13px; }

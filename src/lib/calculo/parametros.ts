@@ -58,5 +58,10 @@ export const PARAMETROS_PADRAO: Record<string, { valor: string; observacao: stri
   pendente_expira_spei_h: { valor: "24", observacao: "Checkout SPEI pendente some da lista após N horas sem pagamento." },
   pendente_expira_outros_h: { valor: "48", observacao: "Outros métodos: pendente some após N horas." },
   alerta_repeticao_h: { valor: "3", observacao: "Um mesmo alerta no WhatsApp só se repete depois de N horas enquanto o problema continuar." },
+  iof_cartao_pct: { valor: "3.5", observacao: "IOF do cartão internacional, em %, somado ao câmbio dos custos fixos em dólar (assinaturas pagas no cartão)." },
+  zenith_repasse_dias_spei: { valor: "1", observacao: "Dias até o líquido de uma venda SPEI ficar disponível para saque na Zenith (suposição inicial; ajuste pela conferência do saldo)." },
+  zenith_repasse_dias_oxxo: { valor: "2", observacao: "Dias até o líquido de uma venda OXXO ficar disponível para saque (suposição inicial)." },
+  zenith_repasse_dias_outros: { valor: "2", observacao: "Dias até o líquido das demais vendas (Argentina, Colômbia, cartão…) ficar disponível para saque (suposição inicial)." },
+  zenith_reserva_dias: { valor: "30", observacao: "Dias até a reserva (10% do bruto) ser liberada, quando a Zenith não informa a data (suposição inicial)." },
   kie_pacote_creditos: { valor: "1000", observacao: "Tamanho do pacote de recarga do kie.ai (1.000 créditos = US$ 5). Usado para inferir uso quando há recarga entre duas leituras." },
 };

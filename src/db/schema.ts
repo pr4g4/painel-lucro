@@ -241,3 +241,29 @@ export const atendimentosDia = pgTable("atendimentos_dia", {
   meta: integer("meta").notNull().default(0),
   atualizadoEm: timestamp("atualizado_em", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("atendimentos_dia_dia_numero").on(t.dia, t.numero)]);
+
+/** Custos fixos recorrentes (pedido 9, 10/12): diluídos por dia no lucro. USD converte pelo câmbio do dia + IOF do cartão (parâmetro iof_cartao_pct). */
+export const custosFixos = pgTable("custos_fixos", {
+  id: serial("id").primaryKey(),
+  nome: text("nome").notNull(),
+  valor: numeric("valor", { precision: 18, scale: 6 }).notNull().default("0"), // 0 = "preencher valor"
+  moeda: text("moeda").notNull().default("BRL"), // BRL | USD
+  periodicidade: text("periodicidade").notNull().default("mensal"), // mensal | anual
+  diaCobranca: integer("dia_cobranca").notNull().default(1), // dia do mês da cobrança (anual: dia do mês do início)
+  inicio: date("inicio").notNull(), // dia (Brasília) em que passa a valer
+  fim: date("fim"), // último dia (inclusive); vazio = sem fim
+  ativo: boolean("ativo").notNull().default(true),
+  criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("custos_fixos_nome").on(t.nome)]);
+
+/** Registros de caixa à mão: saque da Zenith, saldo conferido na Zenith, saldo fora da Zenith (conta da empresa + crédito no cartão). */
+export const caixaRegistros = pgTable("caixa_registros", {
+  id: serial("id").primaryKey(),
+  tipo: text("tipo").notNull(), // saque_zenith | saldo_zenith | saldo_fora
+  data: timestamp("data", { withTimezone: true }).notNull(),
+  valor: numeric("valor", { precision: 18, scale: 2 }).notNull(), // saque: valor; saldo_zenith: disponível (MXN); saldo_fora: conta da empresa (BRL)
+  valor2: numeric("valor2", { precision: 18, scale: 2 }), // saldo_zenith: em processamento (MXN); saldo_fora: crédito no cartão (BRL)
+  moeda: text("moeda").notNull().default("BRL"),
+  observacao: text("observacao"),
+  criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
+});

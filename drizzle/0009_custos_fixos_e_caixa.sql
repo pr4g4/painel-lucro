@@ -1,0 +1,4 @@
+-- Custos fixos recorrentes e registros de caixa (pedido 9, 10/12). Aplicada sozinha pelo app.
+CREATE TABLE IF NOT EXISTS "custos_fixos" ("id" serial PRIMARY KEY NOT NULL, "nome" text NOT NULL, "valor" numeric(18, 6) DEFAULT '0' NOT NULL, "moeda" text DEFAULT 'BRL' NOT NULL, "periodicidade" text DEFAULT 'mensal' NOT NULL, "dia_cobranca" integer DEFAULT 1 NOT NULL, "inicio" date NOT NULL, "fim" date, "ativo" boolean DEFAULT true NOT NULL, "criado_em" timestamp with time zone DEFAULT now() NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS "custos_fixos_nome" ON "custos_fixos" USING btree ("nome");
+CREATE TABLE IF NOT EXISTS "caixa_registros" ("id" serial PRIMARY KEY NOT NULL, "tipo" text NOT NULL, "data" timestamp with time zone NOT NULL, "valor" numeric(18, 2) NOT NULL, "valor2" numeric(18, 2), "moeda" text DEFAULT 'BRL' NOT NULL, "observacao" text, "criado_em" timestamp with time zone DEFAULT now() NOT NULL);

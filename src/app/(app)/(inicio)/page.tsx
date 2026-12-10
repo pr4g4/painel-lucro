@@ -7,7 +7,7 @@ import { nivelAtendimento } from "@/lib/atendimentos";
 import { resumoDaInicial, propsSeletorDe } from "@/lib/resumos";
 import type { EstadoColeta } from "@/lib/dados";
 import { diaBrasilia } from "@/coletores/base";
-import { fmtMoeda, fmtUSD, fmtHorasRestantes, fmtPctSimples } from "@/lib/formato";
+import { fmtMoeda, fmtMXN, fmtUSD, fmtHorasRestantes, fmtPctSimples } from "@/lib/formato";
 import { SeletorCompacto } from "@/components/seletor-compacto";
 import { NumeroAnimado } from "@/components/numero-animado";
 import { StatusLinha } from "@/components/status-linha";
@@ -94,7 +94,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
         {/* custo por venda × empate (pedido 5, 15/11): anúncios ÷ vendas contra (receita líquida − IA − fixos) ÷ vendas */}
         {(() => {
           const cpv = (x: typeof t) => (x.numVendas > 0 ? x.anunciosComImposto / x.numVendas : null);
-          const empate = (x: typeof t) => (x.numVendas > 0 ? (x.receitaLiquida - x.ia - x.zapdata - x.operacao) / x.numVendas : null);
+          const empate = (x: typeof t) => (x.numVendas > 0 ? (x.receitaLiquida - x.ia - x.zapdata - (x.custosFixos ?? 0) - x.operacao) / x.numVendas : null);
           const c = cpv(t), e = empate(t), cAnt = cpv(a);
           const v = textoVariacao(c ?? 0, cAnt, temBaseAnterior && c != null && cAnt != null, "moeda", estado.moeda, taxaMxn);
           const bom = v.bom == null ? null : !v.bom; // custo menor é melhor
@@ -109,6 +109,25 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
                   <div className="bloco-empate num"><span className="text-ink-3">empate</span> <b title="(receita líquida − IA − fixos do período) ÷ vendas">{e == null ? "—" : money(e)}</b></div>
                 </div>
                 <div className={`bloco-s num ${bom == null ? "" : bom ? "pos" : "neg"}`} title={v.texto}>{!v.texto ? "" : v.bom == null ? `= ${corpo}` : `${v.texto.startsWith("+") ? "▲" : "▼"} ${corpo}`}</div>
+              </div>
+            </section>
+          );
+        })()}
+
+        {/* custos fixos do período (pedido 9): já descontados do lucro acima; item a item em /parametros */}
+        {(() => {
+          const cf = t.custosFixos ?? 0, cfAnt = a.custosFixos ?? 0;
+          const v = textoVariacao(cf, cfAnt, temBaseAnterior, "moeda", estado.moeda, taxaMxn);
+          const bom = v.bom == null ? null : !v.bom; // custo menor é melhor
+          const corpo = v.texto.replace(/^[+-]/, "").replace(" vs. anterior", "");
+          const sem = r.custosFixosSemValor ?? [];
+          return (
+            <section className="blocos blocos-1" aria-label="Custos fixos do período">
+              <div className="bloco bloco-largo">
+                <div className="bloco-k">Custos fixos do período <span className="text-ink-3">· já descontados do lucro</span></div>
+                <div className="bloco-linha"><div className="bloco-v num">{money(cf)}</div></div>
+                <div className={`bloco-s num ${bom == null ? "" : bom ? "pos" : "neg"}`} title={v.texto}>{!v.texto ? "" : v.bom == null ? `= ${corpo}` : `${v.texto.startsWith("+") ? "▲" : "▼"} ${corpo}`}</div>
+                {sem.length > 0 && <div className="bloco-aviso"><a href="/parametros#fixos">preencher valor: {sem.join(", ")}</a></div>}
               </div>
             </section>
           );
@@ -142,6 +161,32 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
             );
           })()}
         </section>
+
+        {r.caixa && (() => {
+          const c = r.caixa!; const z = c.zenith; const tx = c.taxaMxn;
+          const R = (v: number) => fmtMoeda(v, "BRL", tx); const M = (v: number) => (tx ? fmtMoeda(v, "MXN", tx) : "—");
+          const par = (v: number) => <><b className="num">{R(v)}</b> <span className="cx-mx num">{M(v)}</span></>;
+          const dd = (iso: string) => formatInTimeZone(new Date(iso), estado.tz, "dd/MM HH:mm");
+          const dif = z.diferencas ?? [];
+          return (
+            <section className="caixa" aria-label="Caixa">
+              <div className="cx-topo"><b>Caixa</b><span className="cx-total num">{R(c.total)} <span className="cx-mx">{M(c.total)}</span></span></div>
+              <div className="cx-duas">
+                <div className="cx-card cx-livre"><div className="cx-k">Livre agora</div><div className="cx-v num">{R(c.livre)}</div><div className="cx-mx num">{M(c.livre)}</div></div>
+                <div className="cx-card cx-preso"><div className="cx-k">Preso</div><div className="cx-v num">{R(c.preso)}</div><div className="cx-mx num">{M(c.preso)}</div></div>
+              </div>
+              <div className="cx-linhas">
+                <div className="cx-linha"><span>Zenith · disponível para saque</span><span>{par(z.disponivel)}</span></div>
+                <div className="cx-linha"><span>Zenith · retido / em processamento</span><span>{par(z.retido)}</span></div>
+                <div className="cx-linha cx-sub"><span>libera hoje · amanhã · 2 a 7 dias</span><span className="num">{R(z.liberacoes.hoje)} · {R(z.liberacoes.amanha)} · {R(z.liberacoes.prox7)}</span></div>
+                <div className="cx-linha"><span>Fora da Zenith · conta da empresa + cartão{c.fora ? <span className="text-ink-3"> ({dd(c.fora.data).slice(0, 5)})</span> : null}</span><span>{c.fora ? par(c.fora.conta + c.fora.cartao) : <a href="/parametros#caixa" className="text-warn">informar</a>}</span></div>
+              </div>
+              {z.semConferencia && <div className="cx-nota">calculado desde o marco zero, sem saldo conferido: <a href="/parametros#caixa">registre o saldo da Zenith</a> para o painel partir dele</div>}
+              {z.base && <div className="cx-nota">parte do saldo conferido em {dd(z.base.data)}: disponível {fmtMXN(z.base.disponivelMxn)} · em processamento {fmtMXN(z.base.processandoMxn)}{z.saquesDepois > 0 ? `; saques registrados depois: ${M(z.saquesDepois)}` : ""}</div>}
+              {dif.map((d) => <div className="cx-nota" key={d.tipo}>{d.tipo === "retido" ? "retido" : "disponível"} em {dd(d.data).slice(0, 5)}: calculado {M(d.calculadoBrl)} × conferido {M(d.conferidoBrl)} · <b className={Math.abs(d.calculadoBrl - d.conferidoBrl) < 1 ? "" : d.calculadoBrl > d.conferidoBrl ? "pos" : "neg"}>diferença {M(d.calculadoBrl - d.conferidoBrl)}</b></div>)}
+            </section>
+          );
+        })()}
 
         {r.atendimentos && (r.atendimentos.numeros.length > 0 || r.atendimentos.indisponivel) && (() => {
           const at = r.atendimentos!;

@@ -10,8 +10,8 @@ describe.skipIf(!process.env.DATABASE_URL)("agregados = linha a linha (banco loc
   // mesma montagem de montarEntradaAmpla, sem o cache do Next (que só existe dentro do servidor)
   const ampla_ = async (p: { inicio: Date; fim: Date }, op: { tz: string; incluirHistorico: boolean; incluirManuais: boolean }) => {
     const j = dados.janelaUnica(p);
-    const [parametros, v, l, manuais, cambio] = await Promise.all([dados.carregarParametros(), ag.vendasAgregadas(j.inicio, j.fim), ag.lancamentosAgregados(j.inicio, j.fim), dados.carregarManuais(), dados.carregarCambio()]);
-    return { periodo: j, parametros, vendas: ag.paraVendasCalc(v), lancamentos: ag.paraLancamentosCalc(l), manuais, opcoes: { ...op, cambio, marcoZero: new Date("2026-10-03T03:00:00Z") } };
+    const [parametros, v, l, manuais, cambio, custosFixos] = await Promise.all([dados.carregarParametros(), ag.vendasAgregadas(j.inicio, j.fim), ag.lancamentosAgregados(j.inicio, j.fim), dados.carregarManuais(), dados.carregarCambio(), dados.carregarCustosFixos()]);
+    return { periodo: j, parametros, vendas: ag.paraVendasCalc(v), lancamentos: ag.paraLancamentosCalc(l), manuais, custosFixos, opcoes: { ...op, cambio, marcoZero: new Date("2026-10-03T03:00:00Z") } };
   };
   const tz = "America/Sao_Paulo";
   for (const atalho of ["hoje", "ontem", "7_dias", "marco_zero"] as const) {
@@ -22,7 +22,7 @@ describe.skipIf(!process.env.DATABASE_URL)("agregados = linha a linha (banco loc
       const bruta = { ...(await dados.montarEntrada(p, op)), opcoes: { ...(await dados.montarEntrada(p, op)).opcoes, marcoZero: new Date("2026-10-03T03:00:00Z") } };
       const ampla = await ampla_(p, op);
       const a = calc.calcularDRE({ ...bruta, periodo: p }).totais, b = calc.calcularDRE({ ...ampla, periodo: p }).totais;
-      for (const k of ["receitaLiquida", "receitaBrutaBrl", "reembolsos", "metaComImposto", "tiktokComImposto", "ia", "zapdata", "operacao", "lucroBruto", "impostoLucro", "lucroLiquido", "numVendas", "numReembolsos", "pendentesQtd", "pendentesValor", "reservaRetida"] as const) {
+      for (const k of ["receitaLiquida", "receitaBrutaBrl", "reembolsos", "metaComImposto", "tiktokComImposto", "ia", "zapdata", "operacao", "custosFixos", "lucroBruto", "impostoLucro", "lucroLiquido", "numVendas", "numReembolsos", "pendentesQtd", "pendentesValor", "reservaRetida"] as const) {
         expect(b[k], k).toBeCloseTo(a[k], 6);
       }
       // funil pela entrada bruta × pela agregada

@@ -87,6 +87,7 @@ export type Entrada = {
   vendas: VendaCalc[];
   lancamentos: LancamentoCalc[];
   manuais: ManualCalc[];
+  custosFixos?: import("./fixos").CustoFixoCalc[]; // custos fixos recorrentes (lista em /parametros), diluídos por dia
   opcoes: OpcoesCalculo;
 };
 
@@ -121,6 +122,7 @@ export type ResultadoDRE = {
     tiktokComImposto: number;
     anunciosComImposto: number; // Meta + TikTok, com imposto
     zapdata: number;
+    custosFixos: number; // lista de custos fixos recorrentes (inclui o ZapData migrado), já dentro de custosTotais
     ia: number;
     iaKie: number;
     iaOpenai: number;

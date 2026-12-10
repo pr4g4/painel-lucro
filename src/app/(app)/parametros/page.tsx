@@ -10,7 +10,9 @@ import { carregarManuaisCache, carregarCategoriasCache } from "@/lib/dados";
 import { fmtNum } from "@/lib/formato";
 import { FormGravar } from "@/components/form-gravar";
 import { FormCreditoOpenAI } from "@/components/creditos-form";
-import { eq } from "drizzle-orm";
+import { eq, desc } from "drizzle-orm";
+import { salvarCustoFixo, excluirCustoFixo, registrarCaixa, excluirRegistroCaixa } from "./acoes-fixos-caixa";
+import { carregarCustosFixos } from "@/lib/dados";
 const FREQ: [string, string][] = [["unica", "única"], ["diaria", "diária"], ["semanal", "semanal"], ["mensal", "mensal"], ["trimestral", "trimestral"], ["semestral", "semestral"], ["anual", "anual"]];
 
 export const dynamic = "force-dynamic";
@@ -25,9 +27,13 @@ export default async function Parametros({ searchParams }: { searchParams: Promi
   const s = await exigirSessao();
   const edita = s.papel === "edita";
   const [manuais, cats] = await Promise.all([carregarManuaisCache(), carregarCategoriasCache()]);
+  // tabelas novas (migração 0009): se ainda não existirem, a tela abre sem essas seções
+  const fixos = await carregarCustosFixos().catch(() => []);
+  const regsCaixa = await executar((d) => d.select().from(schema.caixaRegistros).orderBy(desc(schema.caixaRegistros.data)).limit(40), 8000, "registros de caixa").catch(() => []);
+  const editarFixo = typeof sp.editarFixo === "string" ? fixos.find((c) => String(c.id) === sp.editarFixo) : undefined;
   const editar = typeof sp.editar === "string" ? (await executar((d) => d.select().from(schema.lancamentosManuais).where(eq(schema.lancamentosManuais.id, Number(sp.editar))), 10000, "lançamento manual"))[0] : undefined;
   const [params, frentes, usuarios] = await Promise.all([executar((d) => d.select().from(schema.parametros).orderBy(asc(schema.parametros.chave), asc(schema.parametros.vigenciaInicio)), 15000, "parâmetros"), executar((d) => d.select().from(schema.frentes).orderBy(asc(schema.frentes.ordem)), 15000, "frentes"), executar((d) => d.select({ usuario: schema.usuarios.usuario, nome: schema.usuarios.nome, papel: schema.usuarios.papel }).from(schema.usuarios), 15000, "usuários")]);
-  const chaves = [...new Set([...Object.keys(PARAMETROS_PADRAO), "kie_usd_por_credito", ...params.map((p) => p.chave)])].filter((c) => c !== "marcacao_robo"); // marcações do gráfico de IA não são parâmetros
+  const chaves = [...new Set([...Object.keys(PARAMETROS_PADRAO), "kie_usd_por_credito", ...params.map((p) => p.chave)])].filter((c) => c !== "marcacao_robo" && c !== "custos_fixos_semeado"); // marcações do gráfico de IA não são parâmetros
   const agora = new Date();
   return (
     <>
@@ -99,6 +105,79 @@ export default async function Parametros({ searchParams }: { searchParams: Promi
           {edita && <form action={salvarCategoria} className="flex flex-wrap gap-2 items-center mt-1"><input name="nome" placeholder="nova categoria" required /><select name="linhaDre" defaultValue="operacao"><option value="operacao">Operação</option><option value="zapdata">ZapData</option><option value="ia">IA</option></select><button className="btn btn-mini">adicionar</button></form>}
         </div>
       </details>
+      <h2 id="fixos" className="font-semibold mt-2">Custos fixos recorrentes <span className="text-xs text-ink-3 font-normal">diluídos por dia no lucro; dólar converte pelo câmbio do dia mais o IOF do cartão (parâmetro iof_cartao_pct)</span></h2>
+      {edita && (
+        <FormGravar acao={salvarCustoFixo} className="card p-3 grid grid-cols-2 md:grid-cols-4 gap-2 text-sm" botao={editarFixo ? "Salvar alteração" : "Adicionar"} extra={editarFixo ? <a href="/parametros#fixos" className="btn">cancelar</a> : undefined}>
+          {editarFixo && <input type="hidden" name="id" value={editarFixo.id} />}
+          <label className="col-span-2 md:col-span-1">Nome<input name="nome" required defaultValue={editarFixo?.nome ?? ""} className="w-full" /></label>
+          <label>Valor<input name="valor" inputMode="decimal" required defaultValue={editarFixo ? String(editarFixo.valor).replace(".", ",") : ""} className="w-full" placeholder="0" /></label>
+          <label>Moeda<select name="moeda" defaultValue={editarFixo?.moeda ?? "BRL"} className="w-full"><option value="BRL">R$ BRL</option><option value="USD">US$ USD</option></select></label>
+          <label>Cobrança<select name="periodicidade" defaultValue={editarFixo?.periodicidade ?? "mensal"} className="w-full"><option value="mensal">mensal</option><option value="anual">anual</option></select></label>
+          <label>Dia da cobrança<input name="diaCobranca" type="number" min={1} max={31} required defaultValue={editarFixo?.diaCobranca ?? 1} className="w-full" /></label>
+          <label>Início<input type="date" name="inicio" required defaultValue={editarFixo?.inicio ?? paraInputLocal(agora, TZ).slice(0, 10)} className="w-full" /></label>
+          <label>Fim (opcional)<input type="date" name="fim" defaultValue={editarFixo?.fim ?? ""} className="w-full" /></label>
+          <label>Status<select name="ativo" defaultValue={editarFixo && !editarFixo.ativo ? "pausado" : "ativo"} className="w-full"><option value="ativo">ativo</option><option value="pausado">pausado</option></select></label>
+        </FormGravar>
+      )}
+      <div className="card overflow-x-auto">
+        <table className="tab">
+          <thead><tr><th>Nome</th><th className="text-right">Valor</th><th>Cobrança</th><th>Dia</th><th>Início</th><th>Fim</th><th>Status</th>{edita && <th />}</tr></thead>
+          <tbody>
+            {fixos.map((c) => (
+              <tr key={c.id} className={!c.ativo ? "text-ink-3" : ""}>
+                <td>{c.nome}{!(c.valor > 0) && c.ativo && <span className="text-warn text-xs"> · preencher valor</span>}</td>
+                <td className="text-right num">{c.moeda === "USD" ? "US$" : "R$"} {fmtNum(c.valor)}</td><td>{c.periodicidade}</td><td className="num">{c.diaCobranca}</td>
+                <td className="num">{c.inicio.split("-").reverse().join("/")}</td><td className="num">{c.fim ? c.fim.split("-").reverse().join("/") : "—"}</td><td>{c.ativo ? "ativo" : "pausado"}</td>
+                {edita && <td className="whitespace-nowrap"><a className="btn btn-mini mr-1" href={`/parametros?editarFixo=${c.id}#fixos`}>editar</a><form action={excluirCustoFixo} className="inline"><input type="hidden" name="id" value={c.id} /><button className="btn btn-mini">excluir</button></form></td>}
+              </tr>
+            ))}
+            {fixos.length === 0 && <tr><td colSpan={8} className="text-ink-3">Nenhum custo fixo cadastrado.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <h2 id="caixa" className="font-semibold mt-2">Caixa <span className="text-xs text-ink-3 font-normal">o que está livre e o que está preso; a inicial parte do último saldo conferido na Zenith</span></h2>
+      {edita ? (
+        <div className="grid gap-2 md:grid-cols-3">
+          <FormGravar acao={registrarCaixa} className="card p-3 grid grid-cols-2 gap-2 text-sm" botao="Registrar saque">
+            <input type="hidden" name="tipo" value="saque_zenith" /><input type="hidden" name="tz" value={TZ} />
+            <b className="col-span-2">Saque da Zenith</b>
+            <label>Valor<input name="valor" inputMode="decimal" required className="w-full" /></label>
+            <label>Moeda<select name="moeda" className="w-full"><option value="MXN">MX$</option><option value="BRL">R$</option></select></label>
+            <label className="col-span-2">Data e hora<input type="datetime-local" name="data" required defaultValue={paraInputLocal(agora, TZ)} className="w-full" /></label>
+          </FormGravar>
+          <FormGravar acao={registrarCaixa} className="card p-3 grid grid-cols-2 gap-2 text-sm" botao="Registrar saldo conferido">
+            <input type="hidden" name="tipo" value="saldo_zenith" /><input type="hidden" name="tz" value={TZ} />
+            <b className="col-span-2">Saldo conferido na Zenith (MX$)</b>
+            <label>Disponível<input name="valor" inputMode="decimal" required className="w-full" /></label>
+            <label>Em processamento<input name="valor2" inputMode="decimal" required defaultValue="0" className="w-full" /></label>
+            <label className="col-span-2">Data e hora<input type="datetime-local" name="data" required defaultValue={paraInputLocal(agora, TZ)} className="w-full" /></label>
+          </FormGravar>
+          <FormGravar acao={registrarCaixa} className="card p-3 grid grid-cols-2 gap-2 text-sm" botao="Registrar saldo">
+            <input type="hidden" name="tipo" value="saldo_fora" /><input type="hidden" name="tz" value={TZ} />
+            <b className="col-span-2">Fora da Zenith (R$)</b>
+            <label>Conta da empresa<input name="valor" inputMode="decimal" required className="w-full" /></label>
+            <label>Crédito no cartão<input name="valor2" inputMode="decimal" required defaultValue="0" className="w-full" /></label>
+            <label className="col-span-2">Data e hora<input type="datetime-local" name="data" required defaultValue={paraInputLocal(agora, TZ)} className="w-full" /></label>
+          </FormGravar>
+        </div>
+      ) : <div className="card p-3 text-sm text-ink-3">só quem edita registra</div>}
+      <div className="card overflow-x-auto">
+        <table className="tab">
+          <thead><tr><th>Data</th><th>Registro</th><th className="text-right">Valor</th><th className="text-right">Segundo valor</th>{edita && <th />}</tr></thead>
+          <tbody>
+            {regsCaixa.map((r) => (
+              <tr key={r.id}>
+                <td className="num whitespace-nowrap">{fmtDataHora(r.data, TZ, "dd/MM/yy HH:mm")}</td>
+                <td>{r.tipo === "saque_zenith" ? "saque da Zenith" : r.tipo === "saldo_zenith" ? "saldo conferido na Zenith (disponível · em processamento)" : "fora da Zenith (conta da empresa · crédito no cartão)"}</td>
+                <td className="text-right num">{r.moeda === "MXN" ? "MX$" : "R$"} {fmtNum(Number(r.valor))}</td>
+                <td className="text-right num">{r.valor2 != null ? `${r.moeda === "MXN" ? "MX$" : "R$"} ${fmtNum(Number(r.valor2))}` : "—"}</td>
+                {edita && <td><form action={excluirRegistroCaixa} className="inline"><input type="hidden" name="id" value={r.id} /><button className="btn btn-mini">excluir</button></form></td>}
+              </tr>
+            ))}
+            {regsCaixa.length === 0 && <tr><td colSpan={5} className="text-ink-3">Nenhum registro de caixa ainda.</td></tr>}
+          </tbody>
+        </table>
+      </div>
       <h2 id="creditos" className="font-semibold mt-2">Créditos das IAs <span className="text-xs text-ink-3 font-normal">OpenAI não informa saldo pela API: registre aqui a recarga ou o saldo conferido no painel de Billing para zerar o erro do estimado</span></h2>
       <div className="card p-3 text-sm">{edita ? <FormCreditoOpenAI tz={TZ} agoraLocal={paraInputLocal(agora, TZ)} /> : <span className="text-ink-3">só quem edita registra</span>}</div>
       <h2 className="font-semibold mt-2">Usuários</h2>
