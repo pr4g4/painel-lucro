@@ -58,6 +58,7 @@ export const PARAMETROS_PADRAO: Record<string, { valor: string; observacao: stri
   pendente_expira_spei_h: { valor: "24", observacao: "Checkout SPEI pendente some da lista após N horas sem pagamento." },
   pendente_expira_outros_h: { valor: "48", observacao: "Outros métodos: pendente some após N horas." },
   alerta_repeticao_h: { valor: "3", observacao: "Um mesmo alerta no WhatsApp só se repete depois de N horas enquanto o problema continuar." },
+  alerta_saldo_cartao_brl: { valor: "300", observacao: "Aviso quando o saldo fora da Zenith (conta + crédito no cartão, em R$) ficar abaixo deste valor: o cartão pode zerar e os anúncios parar." },
   iof_cartao_pct: { valor: "3.5", observacao: "IOF do cartão internacional, em %, somado ao câmbio dos custos fixos em dólar (assinaturas pagas no cartão)." },
   zenith_repasse_dias_spei: { valor: "1", observacao: "Dias até o líquido de uma venda SPEI ficar disponível para saque na Zenith (suposição inicial; ajuste pela conferência do saldo)." },
   zenith_repasse_dias_oxxo: { valor: "2", observacao: "Dias até o líquido de uma venda OXXO ficar disponível para saque (suposição inicial)." },

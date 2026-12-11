@@ -95,7 +95,7 @@ async function lerExtras(gravarAtendimentos = true, entrada?: Entrada): Promise<
     avisosAbertos().catch(() => []),
     carregarCreditos().catch(() => null),
     carregarAtendimentos(new Date(), { gravar: gravarAtendimentos }).catch((e) => { console.warn("[atendimentos]", e instanceof Error ? e.message : e); return null; }),
-    entrada ? carregarCaixa(agoraCaixa, entrada.parametros, entrada.opcoes.cambio, entrada.opcoes.cambio("MXNBRL", agoraCaixa)).catch((e) => { console.warn("[caixa]", e instanceof Error ? e.message : e); return null; }) : Promise.resolve(null),
+    entrada ? carregarCaixa(agoraCaixa, entrada.parametros, entrada.opcoes.cambio, entrada.opcoes.cambio("MXNBRL", agoraCaixa), undefined, entrada.custosFixos ?? []).catch((e) => { console.warn("[caixa]", e instanceof Error ? e.message : e); return null; }) : Promise.resolve(null),
   ]);
   return { extras: { coletas, avisosTipos: [...new Set(avisos.map((a) => a.tipo))], creditos, atendHist, caixa }, problemas };
 }
@@ -126,6 +126,13 @@ export async function recalcularResumos(agora = new Date()): Promise<{ gravados:
   }
   const hoje = linhas.find((l) => l.chave === "inicial:hoje")!.dados as ResumoInicial;
   linhas.push({ chave: "vivo:hoje", calculadoEm: agora, dados: { vendas: hoje.totais.numVendas, lucro: hoje.totais.lucroLiquido, ultimaMxn: null, dia: diaDe(agora), calculadoEm: agora.toISOString() } });
+  // aviso do cartão: saldo fora da Zenith abaixo do limite (amarelo) ou negativo (vermelho na tela)
+  try {
+    const { abrirAviso, resolverAvisos } = await import("@/coletores/base");
+    const f = hoje.caixa?.fora;
+    if (f && f.nivel !== "ok") await abrirAviso("saldo_cartao", null, f.nivel === "negativo" ? `Cartão provavelmente sem crédito: o saldo fora da Zenith está em R$ ${f.saldo.toFixed(2)} (base de R$ ${f.base.toFixed(2)} informada em ${new Date(f.data).toLocaleDateString("pt-BR", { timeZone: TZ })}). Recarregue o cartão para os anúncios não pararem.` : `Saldo fora da Zenith baixo: R$ ${f.saldo.toFixed(2)} (limite R$ ${f.limite.toFixed(0)}). O cartão pode zerar e os anúncios parar.`);
+    else await resolverAvisos("", "saldo_cartao");
+  } catch { /* aviso é acessório */ }
   await executar((d) => d.insert(schema.resumos).values(linhas).onConflictDoUpdate({ target: schema.resumos.chave, set: { calculadoEm: sql`excluded.calculado_em`, dados: sql`excluded.dados` } }), 15000, "gravar resumos");
   try { (await import("@/lib/memoria")).esquecerMemoria("resumo:"); } catch { /* fora de requisição */ }
   return { gravados: linhas.length, ms: Date.now() - t0 };

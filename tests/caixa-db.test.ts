@@ -70,3 +70,41 @@ describe.skipIf(!process.env.DATABASE_URL)("caixa e custos fixos no banco local 
     expect(() => lerLinhasCaixa("2026-12-04 15:43; 3100")).toThrow(/linha 1/); expect(() => lerLinhasCaixa("ontem; 1; 2")).toThrow(/data inválida/);
   });
 });
+
+describe.skipIf(!process.env.DATABASE_URL)("saldo fora da Zenith com gasto real (pedido 11, banco local)", () => {
+  let db: typeof import("../src/db").db; let schema: typeof import("../src/db").schema;
+  beforeAll(async () => {
+    ({ db, schema } = await import("../src/db"));
+    await (await import("../src/db/esquema")).verificarEsquema(true);
+    await db.execute(sql`truncate lancamentos, caixa_registros restart identity`); await db.execute(sql`delete from cambio where par = 'USDBRL'`);
+    await db.execute(sql`insert into cambio (dia, par, taxa, fonte) values ('2026-12-09', 'USDBRL', '5.00', 'ptax')`);
+  });
+  const lanc = (fonte: string, tipo: string, instante: string, brl: number, extra: { orig?: number; moeda?: string; gran?: string } = {}) => db.execute(sql`insert into lancamentos (fonte, tipo, chave_natural, instante, granularidade, descricao, valor_original, moeda, valor_brl, taxa_cambio, historico, estimado, payload)
+    values (${fonte}, ${tipo}, ${`${fonte}|${tipo}|${instante}|${Math.random()}`}, ${instante}::timestamptz, ${extra.gran ?? "hora"}, 'x', ${extra.orig ?? brl}, ${extra.moeda ?? "BRL"}, ${brl}, 1, false, false, '{}'::jsonb)`);
+  it("anúncios com imposto desde o saldo (hora do saldo proporcional), recarga de IA, custo fixo cobrado e PIX recebido", async () => {
+    const { carregarCaixa } = await import("../src/lib/caixa");
+    const { parametrosPadrao } = await import("./fixtures");
+    // saldo informado em 10/12 02:11 (BRT) = 05:11Z: R$ 2.000 no cartão
+    await db.insert(schema.caixaRegistros).values([{ tipo: "saldo_fora", data: new Date("2026-12-10T05:11:00Z"), valor: "0", valor2: "2000", moeda: "BRL" }, { tipo: "saque_zenith", data: new Date("2026-12-10T15:00:00Z"), valor: "3000", valor2: "800", moeda: "MXN" }]);
+    await lanc("meta", "gasto_anuncio", "2026-12-10T05:00:00Z", 100); // hora que contém o saldo: 49/60 conta
+    await lanc("meta", "gasto_anuncio", "2026-12-10T06:00:00Z", 200); // inteira
+    await lanc("meta", "gasto_anuncio", "2026-12-10T04:00:00Z", 999); // antes do saldo: não conta
+    await lanc("tiktok", "gasto_anuncio", "2026-12-10T07:00:00Z", 50); // TikTok sem imposto (parâmetro padrão 0)
+    await lanc("openai", "recarga_ia", "2026-12-10T20:00:00Z", 0, { orig: 10, moeda: "USD", gran: "minuto" }); // US$ 10
+    await lanc("kie", "recarga_ia", "2026-12-11T01:00:00Z", 0, { orig: 2000, moeda: "CRED", gran: "minuto" }); // 2.000 créditos
+    await lanc("openai", "recarga_ia", "2026-12-10T03:00:00Z", 0, { orig: 500, moeda: "USD", gran: "minuto" }); // antes do saldo: não conta
+    const params = parametrosPadrao();
+    const fixos = [{ id: 1, nome: "HeyGen", valor: 29, moeda: "USD", periodicidade: "mensal" as const, diaCobranca: 11, inicio: "2026-10-11", fim: null, ativo: true }, { id: 2, nome: "Cloudflare", valor: 5, moeda: "USD", periodicidade: "mensal" as const, diaCobranca: 10, inicio: "2026-10-10", fim: null, ativo: true }];
+    const agora = new Date("2026-12-11T15:00:00Z");
+    const c = (await carregarCaixa(agora, params, (par) => (par === "USDBRL" ? 5 : 0.3), 0.3, undefined, fixos))!;
+    const f = c.fora!;
+    const imposto = 1 / (1 - 0.1215);
+    perto2(f.gastoAds, ((100 * 49) / 60 + 200) * imposto + 50, 1e-6);
+    perto2(f.recargasIa, (10 + 2000 * 0.005) * 5 * 1.035, 1e-6); // OpenAI + kie.ai
+    perto2(f.custosFixos, 29 * 5 * 1.035, 1e-6); // só o HeyGen (dia 11); a Cloudflare cobrou no dia do saldo (10/12), que já estava no saldo informado
+    perto2(f.recebidoSaques, 800, 1e-9);
+    perto2(f.saldo, 2000 - f.gastoAds - f.custosFixos - f.recargasIa + 800, 1e-6);
+    expect(f.nivel).toBe("ok");
+  });
+  const perto2 = (a: number, b: number, tol: number) => expect(Math.abs(a - b)).toBeLessThan(tol);
+});

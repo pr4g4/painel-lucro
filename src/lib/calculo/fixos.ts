@@ -91,3 +91,33 @@ export function custosFixosNoPeriodo(custos: CustoFixoCalc[], p: Periodo, tz: st
     return { id: c.id, nome: c.nome, brl, moeda: c.moeda, semValor, ...(indisponivel ? { indisponivel } : {}) };
   });
 }
+
+/**
+ * Datas em que o custo é COBRADO no cartão (não diluído): mensal = o dia da cobrança de cada mês (dia 31 em mês curto vira o último
+ * dia); anual = o aniversário do início. Só datas depois de `apos` (exclusivo), até `ate` (inclusive), dentro de início e fim.
+ */
+export function datasDeCobranca(c: CustoFixoCalc, apos: string, ate: string): string[] {
+  if (!c.ativo || !(c.valor > 0)) return [];
+  const out: string[] = [];
+  const [a0] = apos.split("-").map(Number), [a1] = ate.split("-").map(Number);
+  for (let a = a0 - 1; a <= a1 + 1; a++) {
+    const meses = c.periodicidade === "anual" ? [Number(c.inicio.slice(5, 7)) - 1] : Array.from({ length: 12 }, (_, m) => m);
+    for (const m of meses) {
+      const dia = c.periodicidade === "anual" ? Number(c.inicio.slice(8, 10)) : c.diaCobranca;
+      const d = cobrancaMensal(a, m, dia);
+      if (d > apos && d <= ate && d >= c.inicio && (!c.fim || d <= c.fim)) out.push(d);
+    }
+  }
+  return out.sort();
+}
+
+/** Cobranças no intervalo, em BRL: dólar pelo câmbio do dia da cobrança × (1 + IOF do cartão). */
+export function cobrancasEmBrl(custos: CustoFixoCalc[], apos: string, ate: string, cambio: CambioFn, iof: (dia: Date) => number): { nome: string; dia: string; brl: number; indisponivel?: string }[] {
+  const out: { nome: string; dia: string; brl: number; indisponivel?: string }[] = [];
+  for (const c of custos) for (const dia of datasDeCobranca(c, apos, ate)) {
+    if (c.moeda === "BRL") { out.push({ nome: c.nome, dia, brl: c.valor }); continue; }
+    const meio = new Date(`${dia}T15:00:00Z`); const taxa = cambio("USDBRL", meio);
+    out.push(taxa == null ? { nome: c.nome, dia, brl: 0, indisponivel: `sem câmbio USD para ${dia}` } : { nome: c.nome, dia, brl: c.valor * taxa * (1 + iof(meio) / 100) });
+  }
+  return out;
+}

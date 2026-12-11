@@ -171,9 +171,14 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
           const dif = z.diferencas ?? [];
           return (
             <section className="caixa" aria-label="Caixa">
+              {c.fora && c.fora.nivel !== "ok" && (
+                <div className={`cx-alerta ${c.fora.nivel === "negativo" ? "cx-alerta-neg" : "cx-alerta-baixo"}`} role="alert">
+                  {c.fora.nivel === "negativo" ? <>⚠ <b>cartão provavelmente sem crédito</b>: saldo fora da Zenith em {R(c.fora.saldo)}. Recarregue para os anúncios não pararem.</> : <>⚠ saldo fora da Zenith baixo: {R(c.fora.saldo)} (limite {R(c.fora.limite)}). O cartão pode zerar e os anúncios parar.</>}
+                </div>
+              )}
               <div className="cx-topo"><b>Caixa</b><span className="cx-total num">{R(c.total)} <span className="cx-mx">{M(c.total)}</span></span></div>
               <div className="cx-duas">
-                <div className="cx-card cx-livre"><div className="cx-k">Livre agora</div><div className="cx-v num">{R(c.livre)}</div><div className="cx-mx num">{M(c.livre)}</div></div>
+                <div className="cx-card cx-livre"><div className="cx-k">Livre agora</div><div className="cx-v num">{R(c.livre)}</div><div className="cx-mx num">{M(c.livre)}</div>{c.fora && <div className="cx-gasto num" title="anúncios com imposto + custos fixos cobrados + recargas de IA desde o último saldo informado fora da Zenith">gasto desde {dd(c.fora.data)}: {R(c.fora.gastoTotal)}</div>}</div>
                 <div className="cx-card cx-preso"><div className="cx-k">Preso</div><div className="cx-v num">{R(c.preso)}</div><div className="cx-mx num">{M(c.preso)}</div></div>
               </div>
               <div className="cx-linhas">
@@ -181,7 +186,8 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
                 <div className="cx-linha"><span>Zenith · retido / em processamento</span><span>{par(z.retido)}</span></div>
                 <div className="cx-linha cx-sub"><span>libera hoje · amanhã · 2 a 7 dias</span><span className="num">{R(z.liberacoes.hoje)} · {R(z.liberacoes.amanha)} · {R(z.liberacoes.prox7)}</span></div>
                 <div className="cx-linha"><span>Recebido em PIX no período <span className="text-ink-3">(saiu da Zenith)</span></span><span><b className="num">{R(t.recebidoPix ?? 0)}</b></span></div>
-                <div className="cx-linha"><span>Fora da Zenith · conta da empresa + cartão{c.fora ? <span className="text-ink-3"> ({dd(c.fora.data).slice(0, 5)})</span> : null}</span><span>{c.fora ? par(c.fora.conta + c.fora.cartao) : <a href="/parametros#caixa" className="text-warn">informar</a>}</span></div>
+                <div className="cx-linha"><span>Fora da Zenith · saldo corrente (conta + cartão)</span><span>{c.fora ? <span className={c.fora.nivel === "negativo" ? "neg" : c.fora.nivel === "baixo" ? "text-warn" : ""}>{par(c.fora.saldo)}</span> : <a href="/parametros#caixa" className="text-warn">informar</a>}</span></div>
+                {c.fora && <div className="cx-linha cx-sub"><span>base {R(c.fora.base)} ({dd(c.fora.data)}) − anúncios c/ imposto {R(c.fora.gastoAds)} − fixos {R(c.fora.custosFixos)} − recargas IA {R(c.fora.recargasIa)}{c.fora.recebidoSaques > 0 ? ` + PIX recebido ${R(c.fora.recebidoSaques)}` : ""}</span><span /></div>}
               </div>
               {z.semConferencia && <div className="cx-nota">calculado desde o marco zero, sem saldo conferido: <a href="/parametros#caixa">registre o saldo da Zenith</a> para o painel partir dele</div>}
               {z.base && <div className="cx-nota">parte do saldo conferido em {dd(z.base.data)}: disponível {fmtMXN(z.base.disponivelMxn)} · em processamento {fmtMXN(z.base.processandoMxn)}{z.saquesDepois > 0 ? `; saques registrados depois: ${M(z.saquesDepois)}` : ""}</div>}

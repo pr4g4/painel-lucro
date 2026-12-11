@@ -19,7 +19,8 @@
 import { sql } from "drizzle-orm";
 import { fromZonedTime } from "date-fns-tz";
 import { executar } from "@/db";
-import { numeroVigente, parametroVigente, type Parametro, type CambioFn } from "@/lib/calculo";
+import { numeroVigente, parametroVigente, fatorImpostoMeta, type Parametro, type CambioFn } from "@/lib/calculo";
+import { cobrancasEmBrl, type CustoFixoCalc } from "@/lib/calculo/fixos";
 
 const TZ = process.env.APP_TZ ?? "America/Sao_Paulo";
 const MARCO_DIA = "2026-10-03";
@@ -45,7 +46,8 @@ export type Caixa = {
     ajusteALiberar: { modeladoMxn: number; conferidoMxn: number } | null; // o modelo das vendas pendentes na data da conferência × o a liberar conferido
     diferencas: { tipo: "disponivel"; data: string; calculadoBrl: number; conferidoBrl: number }[];
   };
-  fora: { data: string; conta: number; cartao: number } | null; // R$, informado à mão
+  /** Fora da Zenith = SALDO CORRENTE (pedido 11): último saldo informado (conta + cartão) − gasto desde então + PIX recebido dos saques. R$. */
+  fora: { data: string; conta: number; cartao: number; base: number; gastoAds: number; custosFixos: number; recargasIa: number; recebidoSaques: number; gastoTotal: number; saldo: number; limite: number; nivel: "ok" | "baixo" | "negativo" } | null;
   livre: number; preso: number; total: number; // R$: livre = disponível Zenith + fora; preso = retido Zenith
   prazos: PrazosCaixa;
 };
@@ -68,7 +70,7 @@ export function prazosDe(params: Parametro[], quando: Date): PrazosCaixa {
 type Item = { dia: string; rel: string; valor: number; tipo: "net" | "reserva" };
 
 /** Cálculo puro (testável): linhas agregadas por dia/classe → caixa. */
-export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: ReembolsoCaixa[]; registros: RegistroCaixa[]; prazos: PrazosCaixa; agora: Date; taxaMxn: number | null; taxaMxnEm: (d: Date) => number | null }): Caixa {
+export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: ReembolsoCaixa[]; registros: RegistroCaixa[]; prazos: PrazosCaixa; agora: Date; taxaMxn: number | null; taxaMxnEm: (d: Date) => number | null; gastos?: { ads: number; fixos: number; recargas: number }; limiteCartao?: number }): Caixa {
   const hoje = diaBrt(e.agora); const { prazos } = e;
   const tx = e.taxaMxn ?? 0;
   const taxaDoDia = (dia: string) => e.taxaMxnEm(new Date(`${dia}T15:00:00Z`)) ?? e.taxaMxn ?? 1;
@@ -120,7 +122,14 @@ export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: Reembo
     diferencas.push({ tipo: "disponivel", data: dU, calculadoBrl: calc * tx, conferidoBrl: ultimo.valor * tx });
   }
   const fora = e.registros.filter((r) => r.tipo === "saldo_fora").sort((a, b) => a.data.getTime() - b.data.getTime()).at(-1) ?? null;
-  const foraTotal = fora ? fora.valor + (fora.valor2 ?? 0) : 0;
+  // saldo corrente: o que foi gasto desde a data do saldo informado sai; o R$ recebido dos saques depois dele entra (o PIX vai para a conta e o cartão)
+  const g = e.gastos ?? { ads: 0, fixos: 0, recargas: 0 };
+  const recebidoSaques = fora ? e.registros.filter((r) => r.tipo === "saque_zenith" && r.data > fora.data).reduce((s, r) => s + (r.moeda === "BRL" ? r.valor : (r.valor2 ?? 0)), 0) : 0;
+  const base = fora ? fora.valor + (fora.valor2 ?? 0) : 0;
+  const gastoTotal = g.ads + g.fixos + g.recargas;
+  const saldoFora = base - gastoTotal + recebidoSaques;
+  const limite = e.limiteCartao ?? 300;
+  const foraTotal = fora ? saldoFora : 0;
   const amanha = somarDias(hoje, 1), ate7 = somarDias(hoje, 7);
   const dispBrl = agoraE.disponivel * tx, retBrl = agoraE.retido * tx;
   return {
@@ -132,7 +141,7 @@ export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: Reembo
       saquesDepois: agoraE.sq * tx, antecipacoesDepois: { bruto: agoraE.A * tx, taxa: agoraE.taxaA * tx }, semConferencia: !ultimo,
       ajusteALiberar: agoraE.ajuste, diferencas,
     },
-    fora: fora ? { data: fora.data.toISOString(), conta: fora.valor, cartao: fora.valor2 ?? 0 } : null,
+    fora: fora ? { data: fora.data.toISOString(), conta: fora.valor, cartao: fora.valor2 ?? 0, base, gastoAds: g.ads, custosFixos: g.fixos, recargasIa: g.recargas, recebidoSaques, gastoTotal, saldo: saldoFora, limite, nivel: saldoFora < 0 ? "negativo" : saldoFora < limite ? "baixo" : "ok" } : null,
     livre: dispBrl + foraTotal, preso: retBrl, total: dispBrl + retBrl + foraTotal, prazos,
   };
 }
@@ -154,7 +163,7 @@ export async function lerRegistrosCaixa(): Promise<RegistroCaixa[]> {
 }
 
 /** Leitura agregada no banco: vendas aprovadas da janela por dia/classe/data de liberação da reserva + reembolsos. ~100 linhas pequenas. */
-export async function carregarCaixa(agora: Date, params: Parametro[], cambio: CambioFn, taxaMxn: number | null, registros?: RegistroCaixa[]): Promise<Caixa | null> {
+export async function carregarCaixa(agora: Date, params: Parametro[], cambio: CambioFn, taxaMxn: number | null, registros?: RegistroCaixa[], custosFixos: CustoFixoCalc[] = []): Promise<Caixa | null> {
   const prazos = prazosDe(params, agora);
   const regs = registros ?? await lerRegistrosCaixa();
   const conf = regs.filter((r) => r.tipo === "saldo_zenith").sort((a, b) => a.data.getTime() - b.data.getTime());
@@ -173,8 +182,45 @@ export async function carregarCaixa(agora: Date, params: Parametro[], cambio: Ca
     select to_char(reembolsada_em at time zone ${TZ}, 'YYYY-MM-DD') as dia, sum(liquido_brl)::float as liquido
     from vendas where fonte = 'zenith' and status in ('reembolsada', 'chargeback') and reembolsada_em is not null and reembolsada_em >= ${fromZonedTime(`${base ? diaBrt(base.data) : MARCO_DIA}T00:00:00`, TZ).toISOString()}::timestamptz
     group by 1`), 8000, "caixa: reembolsos") as unknown as { dia: string; liquido: number }[];
+  const baseFora = regs.filter((r) => r.tipo === "saldo_fora").sort((a, b) => a.data.getTime() - b.data.getTime()).at(-1) ?? null;
+  const gastos = baseFora ? await gastosDesde(baseFora.data, agora, params, cambio, custosFixos) : undefined;
   return calcularCaixa({
+    gastos, limiteCartao: numeroVigente(params, "alerta_saldo_cartao_brl", agora, 300),
     linhas: aprovadas.map((a) => ({ dia: a.dia, metodo: a.metodo, reservaLib: a.rl, liquido: a.liquido, reserva: a.reserva })), reembolsos: reemb, registros: regs, prazos, agora, taxaMxn,
     taxaMxnEm: (d) => cambio("MXNBRL", d),
   });
+}
+
+/**
+ * Gasto desde `desde` (data e hora do último saldo informado fora da Zenith), em R$, tudo o que sai do cartão/conta:
+ *  - anúncios COM imposto: Meta ÷ (1 − imposto_meta_pct) e TikTok (imposto_tiktok_pct), da coleta de 10 min; a hora que contém `desde` entra proporcional;
+ *  - custos fixos cobrados depois (no dia da cobrança; dólar pelo câmbio do dia × (1 + IOF));
+ *  - recargas de IA registradas depois (OpenAI em US$; kie.ai em créditos × kie_usd_por_credito), em R$ pelo câmbio do dia × (1 + IOF).
+ */
+export async function gastosDesde(desde: Date, agora: Date, params: Parametro[], cambio: CambioFn, custosFixos: CustoFixoCalc[]): Promise<{ ads: number; fixos: number; recargas: number }> {
+  const d0 = desde.toISOString();
+  const ads = await executar((d) => d.execute(sql`
+    select fonte, to_char(instante at time zone ${TZ}, 'YYYY-MM-DD') as dia,
+           sum(valor_brl * case when granularidade = 'hora' then greatest(0, least(1, extract(epoch from (instante + interval '1 hour' - ${d0}::timestamptz)) / 3600))
+                                when instante >= ${d0}::timestamptz then 1 else 0 end)::float as valor
+    from lancamentos
+    where fonte in ('meta', 'tiktok') and tipo = 'gasto_anuncio' and instante + interval '1 day' > ${d0}::timestamptz and instante <= ${agora.toISOString()}::timestamptz
+    group by 1, 2`), 10000, "gasto de anúncios desde o saldo") as unknown as { fonte: string; dia: string; valor: number }[];
+  let gastoAds = 0;
+  for (const a of ads) {
+    const quando = new Date(`${a.dia}T15:00:00Z`);
+    gastoAds += a.valor * fatorImpostoMeta(numeroVigente(params, a.fonte === "tiktok" ? "imposto_tiktok_pct" : "imposto_meta_pct", quando, a.fonte === "tiktok" ? 0 : 12.15));
+  }
+  const apos = diaBrt(desde), ate = diaBrt(agora);
+  const iof = (dia: Date) => numeroVigente(params, "iof_cartao_pct", dia, 3.5);
+  const fixos = cobrancasEmBrl(custosFixos, apos, ate, cambio, iof).reduce((s, c) => s + c.brl, 0);
+  const rec = await executar((d) => d.execute(sql`select fonte, instante, valor_original::float as valor from lancamentos where tipo = 'recarga_ia' and instante > ${d0}::timestamptz and instante <= ${agora.toISOString()}::timestamptz`), 8000, "recargas de IA desde o saldo") as unknown as { fonte: string; instante: string | Date; valor: number }[];
+  let recargas = 0;
+  for (const r of rec) {
+    const quando = new Date(r.instante);
+    const usd = r.fonte === "kie" ? r.valor * numeroVigente(params, "kie_usd_por_credito", quando, 0.005) : r.valor;
+    const taxa = cambio("USDBRL", quando); if (taxa == null) continue;
+    recargas += usd * taxa * (1 + iof(quando) / 100);
+  }
+  return { ads: gastoAds, fixos, recargas };
 }

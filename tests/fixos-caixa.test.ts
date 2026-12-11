@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { calcularDRE, type Entrada } from "../src/lib/calculo";
-import { custosFixosNoPeriodo, valorDoDia, cicloMensal, cicloAnual, type CustoFixoCalc } from "../src/lib/calculo/fixos";
+import { custosFixosNoPeriodo, valorDoDia, cicloMensal, cicloAnual, datasDeCobranca, cobrancasEmBrl, type CustoFixoCalc } from "../src/lib/calculo/fixos";
 import { calcularCaixa, type LinhaVendaCaixa, type RegistroCaixa } from "../src/lib/caixa";
 import { financeirosDe } from "../src/lib/calculo/financeiros";
 import { brt, MARCO_ZERO, TZ, parametrosPadrao, opcoes, TAXA_USD } from "./fixtures";
@@ -138,5 +138,46 @@ describe("custos financeiros: antecipação e câmbio no saque (pedido 10)", () 
     perto(sem.lucroBruto - com.lucroBruto, 62 * 0.3 + 13900 * 0.3 - 3800);
     // fora do período não entra
     perto(calcularDRE({ ...base, periodo: P("2026-12-09T00:00", "2026-12-10T00:00"), financeiros: f }).totais.taxasFinanceiras, 0);
+  });
+});
+
+describe("fora da Zenith como saldo corrente (pedido 11)", () => {
+  const T = new Date("2026-12-10T05:11:00Z"); // saldo informado em 10/12 02:11
+  const base = reg({ tipo: "saldo_fora", data: T, valor: 0, valor2: 2000 }); // R$ 2.000 de crédito no cartão
+  const c = (gastos: { ads: number; fixos: number; recargas: number } | undefined, extra: RegistroCaixa[] = [], limite = 300) =>
+    calcularCaixa({ linhas: [], reembolsos: [], registros: [base, ...extra], prazos, agora: new Date("2026-12-10T20:00:00Z"), taxaMxn: 0.3, taxaMxnEm, gastos, limiteCartao: limite });
+  it("sem gasto o saldo é o informado; o gasto (anúncios com imposto + fixos + recargas) sai e o R$ dos saques depois entra", () => {
+    perto(c(undefined).fora!.saldo, 2000);
+    const f = c({ ads: 500, fixos: 100, recargas: 50 }, [reg({ id: 5, tipo: "saque_zenith", data: new Date("2026-12-10T15:00:00Z"), valor: 3000, valor2: 800, moeda: "MXN" }), reg({ id: 6, tipo: "saque_zenith", data: new Date("2026-12-09T15:00:00Z"), valor: 9000, valor2: 2500, moeda: "MXN" })]).fora!;
+    perto(f.gastoTotal, 650); perto(f.recebidoSaques, 800); // o saque anterior ao saldo informado não conta
+    perto(f.saldo, 2000 - 650 + 800); expect(f.nivel).toBe("ok");
+  });
+  it("livre agora = disponível da Zenith + saldo corrente (anda com o gasto); total também", () => {
+    const sem = c(undefined), com = c({ ads: 700, fixos: 0, recargas: 0 });
+    perto(sem.livre - com.livre, 700); perto(com.total - sem.total + 700, 0); perto(com.livre, com.zenith.disponivel + 1300);
+  });
+  it("abaixo do limite (R$ 300 padrão) = baixo; negativo = cartão provavelmente sem crédito; limite editável", () => {
+    expect(c({ ads: 1600, fixos: 0, recargas: 0 }).fora!.nivel).toBe("ok"); // R$ 400 ainda acima do limite de R$ 300
+    expect(c({ ads: 1750, fixos: 0, recargas: 0 }).fora!.nivel).toBe("baixo"); // R$ 250
+    expect(c({ ads: 2100, fixos: 0, recargas: 0 }).fora!.nivel).toBe("negativo");
+    expect(c({ ads: 1000, fixos: 0, recargas: 0 }, [], 1500).fora!.nivel).toBe("baixo");
+  });
+});
+
+describe("cobranças dos custos fixos (pedido 11)", () => {
+  it("cobra no dia da cobrança de cada mês, depois do dia do saldo e até hoje; início e fim valem; anual no aniversário", () => {
+    const cf = fixo({ valor: 29, moeda: "USD", diaCobranca: 17, inicio: "2026-10-17" });
+    expect(datasDeCobranca(cf, "2026-12-10", "2026-12-17")).toEqual(["2026-12-17"]);
+    expect(datasDeCobranca(cf, "2026-12-17", "2027-01-16")).toEqual([]); // o dia do saldo já estava no saldo; a próxima é 17/01
+    expect(datasDeCobranca(cf, "2026-12-10", "2027-02-20")).toEqual(["2026-12-17", "2027-01-17", "2027-02-17"]);
+    expect(datasDeCobranca({ ...cf, fim: "2027-01-31" }, "2026-12-10", "2027-03-01")).toEqual(["2026-12-17", "2027-01-17"]);
+    expect(datasDeCobranca(fixo({ valor: 10, diaCobranca: 31, inicio: "2026-01-01" }), "2027-01-31", "2027-03-31")).toEqual(["2027-02-28", "2027-03-31"]);
+    expect(datasDeCobranca(fixo({ valor: 120, periodicidade: "anual", inicio: "2026-12-12" }), "2026-12-10", "2027-12-31")).toEqual(["2026-12-12", "2027-12-12"]);
+    expect(datasDeCobranca(fixo({ valor: 0, nome: "sem valor" }), "2026-01-01", "2027-01-01")).toEqual([]);
+    expect(datasDeCobranca(fixo({ valor: 5, ativo: false }), "2026-01-01", "2027-01-01")).toEqual([]);
+  });
+  it("em R$: dólar pelo câmbio do dia da cobrança × (1 + IOF)", () => {
+    const r = cobrancasEmBrl([fixo({ valor: 29, moeda: "USD", diaCobranca: 17, inicio: "2026-10-17", nome: "HeyGen" }), fixo({ valor: 119, nome: "ZapData", diaCobranca: 12 })], "2026-12-10", "2026-12-17", cambioUsd(5), () => 3.5);
+    perto(r.find((x) => x.nome === "HeyGen")!.brl, 29 * 5 * 1.035); perto(r.find((x) => x.nome === "ZapData")!.brl, 119);
   });
 });
