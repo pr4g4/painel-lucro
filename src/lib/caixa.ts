@@ -39,6 +39,7 @@ export type Caixa = {
   zenith: {
     disponivel: number; retido: number; // R$ (MX$ nativo × taxa atual)
     disponivelMxn: number; retidoMxn: number;
+    ritmo: { mxnPorDia: number | null; fonte: "observado" | "vendas_d30" }; // base da previsão de amanhã e 2 a 7 dias (estimativa)
     liberacoes: { hoje: number; amanha: number; prox7: number }; // R$ que entra no disponível hoje / amanhã / em 2 a 7 dias
     base: { data: string; disponivelMxn: number; processandoMxn: number; aLiberarMxn: number | null; aLiberarAte: string | null; reservaMxn: number | null; reservaAte: string | null } | null;
     saquesDepois: number; antecipacoesDepois: { bruto: number; taxa: number }; // R$
@@ -144,7 +145,7 @@ export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: Reembo
     const resto = pecas.map((p) => ({ ...p, valor: p.valor - liberadoDe(p, ate, fr) })).filter((p) => p.valor > 1e-9);
     const T = soma(resto); const fator = T > 0 ? Math.max(0, T - A) / T : 0;
     const futuroEsc = resto.map((p) => ({ ...p, valor: p.valor * fator }));
-    return { disponivel: (base?.valor ?? 0) + liberado + (A - taxaA) - sq - reemb, retido: soma(futuroEsc), liberadoHoje: soma(pecas.filter((i) => i.rel === ateDia)), futuroEsc, sq, A, taxaA, liberado };
+    return { disponivel: (base?.valor ?? 0) + liberado + (A - taxaA) - sq - reemb, retido: soma(futuroEsc), liberadoHoje: soma(pecas.filter((i) => i.rel === ateDia)), fator, futuroEsc, sq, A, taxaA, liberado };
   };
   const agoraE = estado(e.agora, hoje);
   const diferencas: Caixa["zenith"]["diferencas"] = [];
@@ -159,12 +160,18 @@ export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: Reembo
   const limite = e.limiteCartao ?? 300;
   const foraTotal = fora ? saldoFora : 0;
   const amanha = somarDias(hoje, 1), ate7 = somarDias(hoje, 7);
+  // Previsão de entrada no disponível (pedido 12, ajuste): o "a liberar" da Zenith é reabastecido todo dia pelas vendas novas, então a fila
+  // conferida sozinha se esgota. Com duas conferências vale o ritmo OBSERVADO por dia (amanhã = 1 dia, 2 a 7 dias = 6 dias); sem elas, o que
+  // as vendas aprovadas 30 dias antes (D+prazo) liberam em cada dia pela regra.
+  const ritmoMxn = intervalo && intervalo.porDiaMxn > 0 ? intervalo.porDiaMxn : null;
+  const pelaRegra = (de: string, ate: string) => soma(itens.filter((i) => i.rel > de && i.rel <= ate)) * agoraE.fator; // antecipação encolhe a agenda na mesma proporção
+  const amanhaMxn = ritmoMxn ?? pelaRegra(hoje, amanha), prox7Mxn = ritmoMxn != null ? ritmoMxn * 6 : pelaRegra(amanha, ate7);
   const dispBrl = agoraE.disponivel * tx, retBrl = agoraE.retido * tx;
   return {
     calculadoEm: e.agora.toISOString(), hoje, taxaMxn: e.taxaMxn,
     zenith: {
       disponivel: dispBrl, retido: retBrl, disponivelMxn: agoraE.disponivel, retidoMxn: agoraE.retido,
-      liberacoes: { hoje: agoraE.liberadoHoje * tx, amanha: soma(agoraE.futuroEsc.filter((i) => i.rel === amanha)) * tx, prox7: soma(agoraE.futuroEsc.filter((i) => i.rel > amanha && i.rel <= ate7)) * tx },
+      liberacoes: { hoje: agoraE.liberadoHoje * tx, amanha: amanhaMxn * tx, prox7: prox7Mxn * tx }, ritmo: { mxnPorDia: ritmoMxn, fonte: ritmoMxn != null ? "observado" : "vendas_d30" },
       base: ultimo ? { data: ultimo.data.toISOString(), disponivelMxn: ultimo.valor, processandoMxn: ultimo.valor2 ?? 0, aLiberarMxn: ultimo.aLiberar ?? null, aLiberarAte: ultimo.aLiberarAte ?? null, reservaMxn: ultimo.reserva ?? null, reservaAte: ultimo.reservaAte ?? null } : null,
       saquesDepois: agoraE.sq * tx, antecipacoesDepois: { bruto: agoraE.A * tx, taxa: agoraE.taxaA * tx }, semConferencia: !ultimo,
       ajusteALiberar: ajuste, diferencas, liberacaoObservada: intervalo ? { ...intervalo, observadoBrl: intervalo.observadoMxn * tx, calculadoBrl: intervalo.calculadoMxn * tx, porDiaBrl: intervalo.porDiaMxn * tx } : null,

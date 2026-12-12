@@ -149,7 +149,15 @@ describe("liberação observada entre duas conferências (pedido 12)", () => {
     const c = calc([c1, c2], new Date("2026-12-14T15:00:00Z"));
     expect(c.zenith.disponivelMxn).toBeGreaterThan(7060); // a fila mais antiga continua liberando
     perto(c.zenith.disponivelMxn + c.zenith.retidoMxn, 7060 + 18750, 1e-6); // sem vendas novas, o que sai do retido entra no disponível
-    expect(c.zenith.liberacoes.prox7).toBe(0); // o que sobrou na fila são as vendas de 11 e 12/12, que vencem só em janeiro (como na conferência real: 'até 11/01')
+    // o 'a liberar' é reabastecido todo dia: a previsão usa o ritmo observado (amanhã = 1 dia; 2 a 7 dias = 6 dias), não a fila que se esgota
+    const r = c.zenith.liberacaoObservada!.porDiaMxn;
+    expect(c.zenith.ritmo).toMatchObject({ fonte: "observado" }); perto(c.zenith.ritmo.mxnPorDia!, r, 1e-9);
+    perto(c.zenith.liberacoes.amanha, r * 0.3, 1e-6); perto(c.zenith.liberacoes.prox7, r * 6 * 0.3, 1e-6);
+  });
+  it("sem duas conferências, a previsão usa as vendas aprovadas 30 dias antes (D+30) como estimativa", () => {
+    const c = calc([c1], new Date("2026-12-14T15:00:00Z")); // amanhã 15/12 = vendas de 15/11 (MX$ 2.100); 2 a 7 dias = 16 a 21/12 (6 × 2.100)
+    expect(c.zenith.ritmo).toMatchObject({ fonte: "vendas_d30", mxnPorDia: null });
+    perto(c.zenith.liberacoes.amanha, 2100 * 0.3, 1e-6); perto(c.zenith.liberacoes.prox7, 6 * 2100 * 0.3, 1e-6);
   });
   it("com uma conferência só não há comparação", () => {
     expect(calc([c1], new Date("2026-12-12T22:33:00Z")).zenith.liberacaoObservada).toBeNull();
