@@ -7,9 +7,9 @@
  * Âncora: o ÚLTIMO "saldo conferido na Zenith" (disponível, a liberar, reserva, com a data) manda. Depois dele:
  *   disponível = conferido + liberações depois + antecipações (bruto − taxa) − saques − reembolsos
  *   retido     = em processamento conferido + líquido das vendas aprovadas depois − liberações depois − bruto antecipado depois
- * A agenda de liberações só tem o que ainda está preso: o "a liberar" conferido é distribuído pelas vendas que ainda não tinham
- * liberado na data da conferência (a data de liberação de cada uma vem da regra: aprovação + prazo de saldo) e ajustado ao total
- * conferido; a reserva conferida cai na data informada; as vendas novas seguem a regra (saldo D+prazo, reserva % e D+prazo).
+ * A agenda de liberações só tem o que ainda está preso (pedido 12): o "a liberar" conferido é uma FILA das vendas MAIS ANTIGAS ainda sem
+ * liberar (as antecipações levam as mais novas); entre duas conferências a fila libera pela hora do dia e é recalibrada no total conferido,
+ * e a diferença entre o liberado real e o calculado aparece na tela (liberacaoObservada); a reserva conferida cai na data informada; a reserva conferida cai na data informada; as vendas novas seguem a regra (saldo D+prazo, reserva % e D+prazo).
  * Uma antecipação tira o bruto do retido (proporcionalmente de tudo que ainda vai liberar) e põe bruto − taxa no disponível;
  * a taxa vira custo "taxas financeiras" no lucro (ver calculo/financeiros.ts).
  * Sem nenhum conferido, o modelo parte do marco zero (aviso na tela). Com 2+ conferidos, o disponível calculado entre eles é
@@ -45,6 +45,8 @@ export type Caixa = {
     semConferencia: boolean;
     ajusteALiberar: { modeladoMxn: number; conferidoMxn: number } | null; // o modelo das vendas pendentes na data da conferência × o a liberar conferido
     diferencas: { tipo: "disponivel"; data: string; calculadoBrl: number; conferidoBrl: number }[];
+    /** Entre as DUAS últimas conferências: o que a Zenith liberou de fato × o que o modelo calculou (MX$), com a taxa observada por dia. */
+    liberacaoObservada: { de: string; ate: string; dias: number; observadoMxn: number; calculadoMxn: number; porDiaMxn: number; taxa: number | null; antecipacoes: boolean; observadoBrl?: number; calculadoBrl?: number; porDiaBrl?: number } | null;
   };
   /** Fora da Zenith = SALDO CORRENTE (pedido 11): último saldo informado (conta + cartão) − gasto desde então + PIX recebido dos saques. R$. */
   fora: { data: string; conta: number; cartao: number; base: number; gastoAds: number; custosFixos: number; recargasIa: number; recebidoSaques: number; gastoTotal: number; saldo: number; limite: number; nivel: "ok" | "baixo" | "negativo" } | null;
@@ -88,39 +90,65 @@ export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: Reembo
   const saques = e.registros.filter((r) => r.tipo === "saque_zenith").map((r) => ({ data: r.data, mxn: emMxn(r, r.valor) }));
   const antecip = e.registros.filter((r) => r.tipo === "antecipacao").map((r) => ({ data: r.data, bruto: r.valor, taxa: r.valor2 ?? 0 }));
 
-  /** Estado do saldo da Zenith em `ateDia`/`ateData`, ancorado em `base` (ou desde o marco zero, sem âncora). */
-  const estado = (base: RegistroCaixa | null, ateDia: string, ateData: Date) => {
-    const Dd = base ? diaBrt(base.data) : null;
-    let pend: Item[] = []; let disp0 = 0; let ajuste: { modeladoMxn: number; conferidoMxn: number } | null = null;
-    if (base && Dd) {
-      const pre = itens.filter((i) => i.tipo === "net" && i.dia <= Dd && i.rel > Dd); // vendas anteriores ainda sem liberar na data da conferência
-      const aLib = base.aLiberar ?? Math.max(0, (base.valor2 ?? 0) - (base.reserva ?? 0));
-      const modelado = soma(pre);
-      const f = modelado > 0 ? aLib / modelado : 0;
-      pend.push(...pre.map((i) => ({ ...i, valor: i.valor * f })));
-      if (modelado === 0 && aLib > 0) pend.push({ dia: Dd, rel: base.aLiberarAte ?? somarDias(Dd, prazos.repasse.outros), valor: aLib, tipo: "net" });
-      const resv = base.reserva ?? 0;
-      if (resv > 0) pend.push({ dia: Dd, rel: base.reservaAte ?? somarDias(Dd, prazos.reserva.outros), valor: resv, tipo: "reserva" });
-      pend.push(...itens.filter((i) => i.dia > Dd));
-      disp0 = base.valor; ajuste = { modeladoMxn: modelado, conferidoMxn: aLib };
-    } else pend = itens;
-    const depois = (d: Date) => (!base || d > base.data) && d <= ateData;
-    const liberado = soma(pend.filter((i) => i.rel <= ateDia && (!Dd || i.rel > Dd)));
-    const ant = antecip.filter((a) => depois(a.data));
-    const A = ant.reduce((s, a) => s + a.bruto, 0), taxaA = ant.reduce((s, a) => s + a.taxa, 0);
-    const sq = saques.filter((s) => depois(s.data)).reduce((s, x) => s + x.mxn, 0);
-    const reemb = e.reembolsos.filter((r) => (!Dd || r.dia > Dd) && r.dia <= ateDia).reduce((s, r) => s + toMxn(r.liquido, r.dia), 0);
-    const futuro = pend.filter((i) => i.rel > ateDia);
-    const T = soma(futuro); const fator = T > 0 ? Math.max(0, T - A) / T : 0;
-    const futuroEsc = futuro.map((i) => ({ ...i, valor: i.valor * fator }));
-    return { disponivel: disp0 + liberado + (A - taxaA) - sq - reemb, retido: soma(futuroEsc), liberadoHoje: soma(pend.filter((i) => i.rel === ateDia)), futuroEsc, sq, A, taxaA, ajuste };
+  // ---- Fila de recebíveis (pedido 12) -------------------------------------------------------------------------------------------
+  // O "a liberar" conferido NÃO é o total das vendas dos últimos 30 dias: as antecipações levam os recebíveis mais novos, então o que
+  // sobra é composto pelas vendas MAIS ANTIGAS (as que vencem primeiro). Cada conferência reconstrói a fila assim; entre duas
+  // conferências a fila libera pela hora do dia (a Zenith libera ao longo do dia, não só à meia-noite) e é recalibrada no total conferido.
+  const fracDia = (dia: string, d: Date) => Math.min(1, Math.max(0, (d.getTime() - fromZonedTime(`${dia}T00:00:00`, TZ).getTime()) / DIA));
+  const rf = (rel: string, t: Date, fr: boolean) => { const d = diaBrt(t); return rel < d ? 1 : rel === d ? (fr ? fracDia(d, t) : 1) : 0; }; // fração já liberada de um recebível com vencimento `rel`
+  type P = Item & { rf0: number }; // valor = o que faltava liberar quando a fila foi montada; rf0 = fração do dia já passada nesse momento
+  const liberadoDe = (p: P, t: Date, fr: boolean) => (p.rf0 >= 1 ? 0 : p.valor * Math.max(0, rf(p.rel, t, fr) - p.rf0) / (1 - p.rf0));
+  const reembEntre = (de: string | null, ate: string) => e.reembolsos.filter((r) => (!de || r.dia > de) && r.dia <= ate).reduce((s, r) => s + toMxn(r.liquido, r.dia), 0);
+  const entre = (de: Date | null, ate: Date) => {
+    const ant = antecip.filter((a) => (!de || a.data > de) && a.data <= ate);
+    return { A: ant.reduce((s, a) => s + a.bruto, 0), taxaA: ant.reduce((s, a) => s + a.taxa, 0), sq: saques.filter((x) => (!de || x.data > de) && x.data <= ate).reduce((s, x) => s + x.mxn, 0) };
   };
-  const agoraE = estado(ultimo, hoje, e.agora);
-  const diferencas: Caixa["zenith"]["diferencas"] = [];
-  if (ultimo && penultimo) {
-    const dU = diaBrt(ultimo.data); const calc = estado(penultimo, dU, ultimo.data).disponivel;
-    diferencas.push({ tipo: "disponivel", data: dU, calculadoBrl: calc * tx, conferidoBrl: ultimo.valor * tx });
+  const cadeia = conferidos.slice(-2); // só as duas últimas: é o que as vendas carregadas do banco cobrem (margem de prazo + 3 dias)
+  let fila: P[] = []; let ajuste: { modeladoMxn: number; conferidoMxn: number } | null = null; let anterior: RegistroCaixa | null = null;
+  let intervalo: Caixa["zenith"]["liberacaoObservada"] = null; let dispCalcIntervalo = 0;
+  for (const c of cadeia) {
+    const Dc = diaBrt(c.data); const aLib = c.aLiberar ?? Math.max(0, (c.valor2 ?? 0) - (c.reserva ?? 0));
+    if (!anterior) {
+      const cand = itens.filter((i) => i.tipo === "net" && i.dia <= Dc).map((i) => ({ i, disp: i.valor * (1 - rf(i.rel, c.data, true)) })).filter((x) => x.disp > 1e-9)
+        .sort((x, y) => (x.i.dia < y.i.dia ? -1 : x.i.dia > y.i.dia ? 1 : x.i.rel < y.i.rel ? -1 : 1));
+      let falta = aLib; fila = [];
+      for (const x of cand) { if (falta <= 1e-9) break; const v = Math.min(x.disp, falta); fila.push({ ...x.i, valor: v, rf0: rf(x.i.rel, c.data, true) }); falta -= v; }
+      ajuste = { modeladoMxn: soma(cand.map((x) => ({ valor: x.disp }))), conferidoMxn: aLib };
+      if (falta > 1e-6) fila.push({ dia: Dc, rel: c.aLiberarAte ?? somarDias(Dc, prazos.repasse.outros), valor: falta, tipo: "net", rf0: 0 });
+    } else {
+      const Dp = diaBrt(anterior.data);
+      const todos: P[] = [...fila, ...itens.filter((i) => i.tipo === "net" && i.dia > Dp && i.dia <= Dc).map((i) => ({ ...i, rf0: 0 }))];
+      const lib = todos.reduce((s, p) => s + liberadoDe(p, c.data, true), 0);
+      let resto = todos.map((p) => ({ ...p, valor: p.valor - liberadoDe(p, c.data, true), rf0: rf(p.rel, c.data, true) })).filter((p) => p.valor > 1e-9);
+      const T = soma(resto); ajuste = { modeladoMxn: T, conferidoMxn: aLib };
+      resto = T > 0 ? resto.map((p) => ({ ...p, valor: p.valor * aLib / T })) : aLib > 0 ? [{ dia: Dc, rel: c.aLiberarAte ?? somarDias(Dc, prazos.repasse.outros), valor: aLib, tipo: "net" as const, rf0: 0 }] : [];
+      fila = resto;
+      const { A, taxaA, sq } = entre(anterior.data, c.data); const reemb = reembEntre(Dp, Dc);
+      const observado = c.valor - anterior.valor - (A - taxaA) + sq + reemb;
+      const dias = (c.data.getTime() - anterior.data.getTime()) / DIA;
+      dispCalcIntervalo = anterior.valor + lib + (A - taxaA) - sq - reemb;
+      intervalo = { de: anterior.data.toISOString(), ate: c.data.toISOString(), dias, observadoMxn: observado, calculadoMxn: lib, porDiaMxn: dias > 0 ? observado / dias : 0, taxa: lib > 0 ? observado / lib : null, antecipacoes: A > 0 };
+    }
+    anterior = c;
   }
+  /** Estado do saldo da Zenith agora, ancorado no último conferido (ou desde o marco zero, sem âncora). */
+  const estado = (ate: Date, ateDia: string) => {
+    const base = ultimo; const Dd = base ? diaBrt(base.data) : null;
+    const pecas: P[] = base && Dd
+      ? [...fila, ...((base.reserva ?? 0) > 0 ? [{ dia: Dd, rel: base.reservaAte ?? somarDias(Dd, prazos.reserva.outros), valor: base.reserva ?? 0, tipo: "reserva" as const, rf0: 0 }] : []),
+         ...itens.filter((i) => i.dia > Dd).map((i) => ({ ...i, rf0: 0 }))]
+      : itens.map((i) => ({ ...i, rf0: 0 }));
+    const fr = !!base; // sem conferência o modelo segue por dia inteiro (como antes)
+    const liberado = pecas.reduce((s, p) => s + liberadoDe(p, ate, fr), 0);
+    const { A, taxaA, sq } = entre(base?.data ?? null, ate); const reemb = reembEntre(Dd, ateDia);
+    const resto = pecas.map((p) => ({ ...p, valor: p.valor - liberadoDe(p, ate, fr) })).filter((p) => p.valor > 1e-9);
+    const T = soma(resto); const fator = T > 0 ? Math.max(0, T - A) / T : 0;
+    const futuroEsc = resto.map((p) => ({ ...p, valor: p.valor * fator }));
+    return { disponivel: (base?.valor ?? 0) + liberado + (A - taxaA) - sq - reemb, retido: soma(futuroEsc), liberadoHoje: soma(pecas.filter((i) => i.rel === ateDia)), futuroEsc, sq, A, taxaA, liberado };
+  };
+  const agoraE = estado(e.agora, hoje);
+  const diferencas: Caixa["zenith"]["diferencas"] = [];
+  if (ultimo && intervalo) diferencas.push({ tipo: "disponivel", data: diaBrt(ultimo.data), calculadoBrl: dispCalcIntervalo * tx, conferidoBrl: ultimo.valor * tx });
   const fora = e.registros.filter((r) => r.tipo === "saldo_fora").sort((a, b) => a.data.getTime() - b.data.getTime()).at(-1) ?? null;
   // saldo corrente: o que foi gasto desde a data do saldo informado sai; o R$ recebido dos saques depois dele entra (o PIX vai para a conta e o cartão)
   const g = e.gastos ?? { ads: 0, fixos: 0, recargas: 0 };
@@ -139,7 +167,7 @@ export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: Reembo
       liberacoes: { hoje: agoraE.liberadoHoje * tx, amanha: soma(agoraE.futuroEsc.filter((i) => i.rel === amanha)) * tx, prox7: soma(agoraE.futuroEsc.filter((i) => i.rel > amanha && i.rel <= ate7)) * tx },
       base: ultimo ? { data: ultimo.data.toISOString(), disponivelMxn: ultimo.valor, processandoMxn: ultimo.valor2 ?? 0, aLiberarMxn: ultimo.aLiberar ?? null, aLiberarAte: ultimo.aLiberarAte ?? null, reservaMxn: ultimo.reserva ?? null, reservaAte: ultimo.reservaAte ?? null } : null,
       saquesDepois: agoraE.sq * tx, antecipacoesDepois: { bruto: agoraE.A * tx, taxa: agoraE.taxaA * tx }, semConferencia: !ultimo,
-      ajusteALiberar: agoraE.ajuste, diferencas,
+      ajusteALiberar: ajuste, diferencas, liberacaoObservada: intervalo ? { ...intervalo, observadoBrl: intervalo.observadoMxn * tx, calculadoBrl: intervalo.calculadoMxn * tx, porDiaBrl: intervalo.porDiaMxn * tx } : null,
     },
     fora: fora ? { data: fora.data.toISOString(), conta: fora.valor, cartao: fora.valor2 ?? 0, base, gastoAds: g.ads, custosFixos: g.fixos, recargasIa: g.recargas, recebidoSaques, gastoTotal, saldo: saldoFora, limite, nivel: saldoFora < 0 ? "negativo" : saldoFora < limite ? "baixo" : "ok" } : null,
     livre: dispBrl + foraTotal, preso: retBrl, total: dispBrl + retBrl + foraTotal, prazos,

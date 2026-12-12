@@ -90,20 +90,20 @@ describe("caixa ancorado no saldo conferido (pedido 10)", () => {
   it("logo depois da conferência o retido = o em processamento conferido (não o das vendas) e o disponível = o conferido", () => {
     const c = calc([conf], antes, new Date("2026-12-10T15:00:00Z"));
     perto(c.zenith.disponivelMxn, 1900, 1e-6); perto(c.zenith.retidoMxn, 18000, 1e-6);
-    expect(c.zenith.ajusteALiberar).toMatchObject({ conferidoMxn: 5800 }); perto(c.zenith.ajusteALiberar!.modeladoMxn, 8000, 1e-6);
+    expect(c.zenith.ajusteALiberar).toMatchObject({ conferidoMxn: 5800 }); perto(c.zenith.ajusteALiberar!.modeladoMxn, 8000, 1e-6); // vendas ainda sem liberar na data (candidatas, da mais antiga para a mais nova)
   });
   it("vendas depois da conferência entram no retido pelo líquido; liberações depois saem do retido e vão para o disponível", () => {
     const novas: LinhaVendaCaixa[] = [...antes, { dia: "2026-12-11", metodo: "spei", reservaLib: null, liquido: 700, reserva: 100 }]; // líquido sem reserva 600 BRL = 2.000 MX$; reserva 100 BRL = 333,33
     const c = calc([conf], novas, new Date("2026-12-12T15:00:00Z"));
     perto(c.zenith.retidoMxn, 18000 + 2000 + 100 / 0.3, 1e-6); perto(c.zenith.disponivelMxn, 1900, 1e-6);
-    // 21/12: a venda de 20/11 (D+30 = 20/12) liberou: fração do conferido = 3000 × 5851,25 ÷ 8000
+    // 21/12: a venda de 20/11 (D+30 = 20/12) liberou por inteiro: o conferido é composto pelas vendas MAIS ANTIGAS (3.000 de 20/11 + 2.800 de 01/12)
     const dep = calc([conf], novas, new Date("2026-12-21T15:00:00Z"));
-    const lib = 3000 * 5800 / 8000;
+    const lib = 3000;
     perto(dep.zenith.disponivelMxn, 1900 + lib, 1e-6); perto(dep.zenith.retidoMxn, 18000 + 2000 + 100 / 0.3 - lib, 1e-6);
   });
   it("agenda de liberações só com o que ainda está preso (a reserva antiga cai na data informada, fora dos 7 dias)", () => {
     const c = calc([conf], antes, new Date("2026-12-19T15:00:00Z")); // 20/12 é amanhã
-    perto(c.zenith.liberacoes.amanha / 0.3, 3000 * 5800 / 8000, 1e-6); perto(c.zenith.liberacoes.hoje, 0);
+    perto(c.zenith.liberacoes.amanha / 0.3, 3000, 1e-6); perto(c.zenith.liberacoes.hoje, 0);
     perto(c.zenith.liberacoes.prox7 / 0.3, 0, 1e-6); // 31/12 está a 12 dias
   });
   it("antecipação depois da conferência: o bruto sai do retido (proporcional) e bruto − taxa entra no disponível; saque tira do disponível", () => {
@@ -114,13 +114,45 @@ describe("caixa ancorado no saldo conferido (pedido 10)", () => {
     perto(c.zenith.antecipacoesDepois.bruto, 3000 * 0.3); perto(c.zenith.antecipacoesDepois.taxa, 60 * 0.3);
     // a agenda também encolhe na mesma proporção: (18000 − 3000) ÷ 18000
     const dep = calc([conf, ant], antes, new Date("2026-12-19T15:00:00Z"));
-    perto(dep.zenith.liberacoes.amanha / 0.3, (3000 * 5800 / 8000) * (18000 - 3000) / 18000, 1e-6);
+    perto(dep.zenith.liberacoes.amanha / 0.3, 3000 * (18000 - 3000) / 18000, 1e-6);
   });
   it("com dois conferidos, o disponível calculado entre eles é comparado com o segundo", () => {
     const c2 = reg({ id: 9, tipo: "saldo_zenith", data: new Date("2026-12-15T15:00:00Z"), valor: 2000, valor2: 18000, moeda: "MXN", aLiberar: 5800, reserva: 12200 });
     const c = calc([conf, c2], antes, new Date("2026-12-16T15:00:00Z"));
     const d = c.zenith.diferencas.find((x) => x.tipo === "disponivel")!;
     perto(d.conferidoBrl, 2000 * 0.3); perto(d.calculadoBrl, 1900 * 0.3); // nada liberou entre 10/12 e 15/12
+  });
+});
+
+/** Pedido 12 (12/12): a liberação entre duas conferências é medida e comparada; números fictícios e redondos. */
+describe("liberação observada entre duas conferências (pedido 12)", () => {
+  const prazos30 = { repasse: { spei: 30, oxxo: 30, cbu: 30, cartao: 30, outros: 30 }, reserva: { spei: 30, oxxo: 30, cbu: 60, cartao: 180, outros: 30 } };
+  // 630 BRL líquido por dia (= MX$ 2.100 a 0,30) de 10/11 a 12/12, sem reserva
+  const dias: LinhaVendaCaixa[] = [];
+  for (let d = new Date("2026-11-10T12:00:00Z"); d <= new Date("2026-12-12T12:00:00Z"); d = new Date(d.getTime() + 86_400_000)) dias.push({ dia: d.toISOString().slice(0, 10), metodo: "spei", reservaLib: null, liquido: 630, reserva: 0 });
+  const c1 = reg({ id: 1, tipo: "saldo_zenith", data: new Date("2026-12-10T05:11:00Z"), valor: 1900, valor2: 18100, moeda: "MXN", aLiberar: 5850, reserva: 12250, aLiberarAte: "2027-01-10", reservaAte: "2027-05-23" });
+  const c2 = reg({ id: 2, tipo: "saldo_zenith", data: new Date("2026-12-12T22:33:00Z"), valor: 7060, valor2: 18750, moeda: "MXN", aLiberar: 6170, reserva: 12580, aLiberarAte: "2027-01-11", reservaAte: "2027-05-23" });
+  const calc = (registros: RegistroCaixa[], quando: Date) => calcularCaixa({ linhas: dias, reembolsos: [], registros, prazos: prazos30, agora: quando, taxaMxn: 0.3, taxaMxnEm });
+  it("o conferido é composto pelas vendas mais antigas; entre as duas conferências o painel mede o real e o calculado", () => {
+    const c = calc([c1, c2], new Date("2026-12-12T22:33:00Z"));
+    const o = c.zenith.liberacaoObservada!;
+    perto(o.observadoMxn, 7060 - 1900, 1e-6); // sem saque nem antecipação: o disponível subiu o que foi liberado
+    expect(o.dias).toBeGreaterThan(2.7); expect(o.dias).toBeLessThan(2.8);
+    perto(o.porDiaMxn, 5160 / o.dias, 1e-6);
+    // o modelo antigo (proporcional) dava ~10% disso; o novo parte das vendas mais antigas e chega perto do real
+    expect(o.calculadoMxn).toBeGreaterThan(5000); expect(o.calculadoMxn).toBeLessThan(5800);
+    expect(o.taxa!).toBeGreaterThan(0.9); expect(o.taxa!).toBeLessThan(1.05);
+    // logo depois da conferência nova o painel parte do conferido
+    perto(c.zenith.disponivelMxn, 7060, 1e-6); perto(c.zenith.retidoMxn, 18750, 1e-6);
+  });
+  it("depois da conferência a agenda segue a fila (estimativa) e o retido continua ancorado", () => {
+    const c = calc([c1, c2], new Date("2026-12-14T15:00:00Z"));
+    expect(c.zenith.disponivelMxn).toBeGreaterThan(7060); // a fila mais antiga continua liberando
+    perto(c.zenith.disponivelMxn + c.zenith.retidoMxn, 7060 + 18750, 1e-6); // sem vendas novas, o que sai do retido entra no disponível
+    expect(c.zenith.liberacoes.prox7).toBe(0); // o que sobrou na fila são as vendas de 11 e 12/12, que vencem só em janeiro (como na conferência real: 'até 11/01')
+  });
+  it("com uma conferência só não há comparação", () => {
+    expect(calc([c1], new Date("2026-12-12T22:33:00Z")).zenith.liberacaoObservada).toBeNull();
   });
 });
 

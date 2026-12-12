@@ -168,7 +168,6 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
           const R = (v: number) => fmtMoeda(v, "BRL", tx); const M = (v: number) => (tx ? fmtMoeda(v, "MXN", tx) : "—");
           const par = (v: number) => <><b className="num">{R(v)}</b> <span className="cx-mx num">{M(v)}</span></>;
           const dd = (iso: string) => formatInTimeZone(new Date(iso), estado.tz, "dd/MM HH:mm");
-          const dif = z.diferencas ?? [];
           return (
             <section className="caixa" aria-label="Caixa">
               {c.fora && c.fora.nivel !== "ok" && (
@@ -184,7 +183,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
               <div className="cx-linhas">
                 <div className="cx-linha"><span>Zenith · disponível para saque</span><span>{par(z.disponivel)}</span></div>
                 <div className="cx-linha"><span>Zenith · retido / em processamento</span><span>{par(z.retido)}</span></div>
-                <div className="cx-linha cx-sub"><span>libera hoje · amanhã · 2 a 7 dias</span><span className="num">{R(z.liberacoes.hoje)} · {R(z.liberacoes.amanha)} · {R(z.liberacoes.prox7)}</span></div>
+                <div className="cx-linha cx-sub"><span>libera hoje · amanhã · 2 a 7 dias <span className="text-ink-3">(estimativa)</span></span><span className="num">{R(z.liberacoes.hoje)} · {R(z.liberacoes.amanha)} · {R(z.liberacoes.prox7)}</span></div>
                 <div className="cx-linha"><span>Recebido em PIX no período <span className="text-ink-3">(saiu da Zenith)</span></span><span><b className="num">{R(t.recebidoPix ?? 0)}</b></span></div>
                 <div className="cx-linha"><span>Fora da Zenith · saldo corrente (conta + cartão)</span><span>{c.fora ? <span className={c.fora.nivel === "negativo" ? "neg" : c.fora.nivel === "baixo" ? "text-warn" : ""}>{par(c.fora.saldo)}</span> : <a href="/parametros#caixa" className="text-warn">informar</a>}</span></div>
                 {c.fora && <div className="cx-linha cx-sub"><span>base {R(c.fora.base)} ({dd(c.fora.data)}) − anúncios c/ imposto {R(c.fora.gastoAds)} − fixos {R(c.fora.custosFixos)} − recargas IA {R(c.fora.recargasIa)}{c.fora.recebidoSaques > 0 ? ` + PIX recebido ${R(c.fora.recebidoSaques)}` : ""}</span><span /></div>}
@@ -192,8 +191,8 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
               {z.semConferencia && <div className="cx-nota">calculado desde o marco zero, sem saldo conferido: <a href="/parametros#caixa">registre o saldo da Zenith</a> para o painel partir dele</div>}
               {z.base && <div className="cx-nota">parte do saldo conferido em {dd(z.base.data)}: disponível {fmtMXN(z.base.disponivelMxn)} · em processamento {fmtMXN(z.base.processandoMxn)}{z.saquesDepois > 0 ? `; saques registrados depois: ${M(z.saquesDepois)}` : ""}</div>}
               {z.antecipacoesDepois.bruto > 0 && <div className="cx-nota">antecipações registradas depois da conferência: bruto {M(z.antecipacoesDepois.bruto)}, taxa {M(z.antecipacoesDepois.taxa)}</div>}
-              {z.ajusteALiberar && z.ajusteALiberar.modeladoMxn > 0 && <div className="cx-nota">a liberar conferido {fmtMXN(z.ajusteALiberar.conferidoMxn)} × vendas que ainda não tinham liberado {fmtMXN(z.ajusteALiberar.modeladoMxn)} (a agenda de liberações usa o conferido)</div>}
-              {dif.map((d) => <div className="cx-nota" key={d.tipo}>disponível calculado até {dd(d.data).slice(0, 5)}: calculado {M(d.calculadoBrl)} × conferido {M(d.conferidoBrl)} · <b className={Math.abs(d.calculadoBrl - d.conferidoBrl) < 1 ? "" : d.calculadoBrl > d.conferidoBrl ? "pos" : "neg"}>diferença {M(d.calculadoBrl - d.conferidoBrl)}</b></div>)}
+              {z.ajusteALiberar && z.ajusteALiberar.modeladoMxn > 0 && <div className="cx-nota">a liberar conferido {fmtMXN(z.ajusteALiberar.conferidoMxn)} × vendas que ainda não tinham liberado {fmtMXN(z.ajusteALiberar.modeladoMxn)} (a agenda de liberações usa o conferido, das vendas mais antigas para as mais novas)</div>}
+              {z.liberacaoObservada && (() => { const o = z.liberacaoObservada!; return <div className="cx-nota">liberado desde a última conferência ({dd(o.de)} → {dd(o.ate)}): <b>{fmtMXN(o.observadoMxn)}</b> (calculado {fmtMXN(o.calculadoMxn)}) · {fmtMXN(o.porDiaMxn)} por dia{o.taxa != null ? ` · o painel acertou ${Math.round(o.taxa * 100)}% do real` : ""}{o.antecipacoes ? " · havia antecipação no intervalo" : ""} — a previsão acima é estimativa</div>; })()}
             </section>
           );
         })()}
