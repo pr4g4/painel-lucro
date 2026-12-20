@@ -45,6 +45,12 @@ export async function verificarEsquema(forcar = false): Promise<ResultadoEsquema
       }
       pendentes.push({ migracao: it.migracao, item: it.item, comando: it.comando });
     }
+    // Segurança (alerta do Supabase, 12/12): tabelas do schema public sem RLS ficam abertas pela API pública (URL + chave anon). O app só acessa o banco
+    // pela conexão direta do servidor (papel dono das tabelas, que ignora RLS), então ligar RLS SEM políticas fecha a API pública sem afetar o painel.
+    try {
+      const abertas = (await db.execute(sql.raw("select tablename from pg_tables where schemaname = 'public' and not rowsecurity"))) as unknown as { tablename: string }[];
+      for (const t of abertas) { await db.execute(sql.raw(`ALTER TABLE public."${t.tablename.replace(/"/g, '""')}" ENABLE ROW LEVEL SECURITY`)); aplicados.push(`RLS em ${t.tablename}`); console.warn(`[esquema] RLS ligado em ${t.tablename}`); }
+    } catch (e) { console.error("[esquema] não consegui ligar o RLS:", e instanceof Error ? e.message : e); }
   } catch (e) { return { ok: false, aplicados, pendentes, erro: e instanceof Error ? e.message : String(e) }; }
   if (!pendentes.length) g.__esquemaOk = Date.now();
   return { ok: pendentes.length === 0, aplicados, pendentes };
