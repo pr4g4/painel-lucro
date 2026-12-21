@@ -90,11 +90,14 @@ export async function carregarLancamentos(janela: Periodo): Promise<LancamentoCa
 /** Custos fixos recorrentes (tabela pequena; o motor filtra os ativos). */
 export async function carregarCustosFixos(): Promise<CustoFixoCalc[]> {
   try {
-    const rows = await executar((d) => d.select().from(schema.custosFixos), PRAZO_PAGINA_MS, "custos fixos");
-    return rows.map((c) => ({ id: c.id, nome: c.nome, valor: n(c.valor), moeda: c.moeda, periodicidade: c.periodicidade === "anual" ? "anual" : "mensal", diaCobranca: c.diaCobranca, inicio: String(c.inicio), fim: c.fim ? String(c.fim) : null, ativo: c.ativo }));
+    // SQL direto (datas já em texto): sem o decodificador do drizzle, que falhou em produção com "e.toISOString is not a function" (pedido 14)
+    const rows = await executar((d) => d.execute(sql`select id, nome, valor::float as valor, moeda, periodicidade, dia_cobranca, inicio::text as inicio, fim::text as fim, ativo from custos_fixos`), PRAZO_PAGINA_MS, "custos fixos") as unknown as { id: number; nome: string; valor: number; moeda: string; periodicidade: string; dia_cobranca: number; inicio: string; fim: string | null; ativo: boolean }[];
+    return rows.map((c) => ({ id: c.id, nome: c.nome, valor: Number(c.valor), moeda: c.moeda, periodicidade: c.periodicidade === "anual" ? "anual" : "mensal", diaCobranca: c.dia_cobranca, inicio: String(c.inicio), fim: c.fim ? String(c.fim) : null, ativo: c.ativo }));
   } catch (e) {
-    // tabela ainda não criada (migração 0009 pendente): cálculo segue sem a lista; o aviso de migração já aparece
-    if (/custos_fixos/.test(String(e instanceof Error ? `${e.message} ${(e as { cause?: Error }).cause?.message ?? ""}` : e))) return [];
+    // SÓ a tabela inexistente (migração 0009 pendente) vira lista vazia. Qualquer outro erro SOBE: antes, o texto "custos_fixos" da consulta
+    // casava com tudo e um erro qualquer zerava os custos fixos no lucro sem aviso (pedido 14).
+    const msg = `${e instanceof Error ? e.message : e} ${(e as { cause?: Error })?.cause?.message ?? ""} ${(e as { cause?: { code?: string } })?.cause?.code ?? ""}`;
+    if (/42P01|relation "custos_fixos" does not exist/.test(msg)) return [];
     throw e;
   }
 }

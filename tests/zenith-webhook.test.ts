@@ -178,4 +178,16 @@ describe.skipIf(!process.env.DATABASE_URL)("rota do webhook (banco local)", () =
     const outro = await enviar("e11", "customer.updated", { amount: 1 });
     expect(outro.json.resultado).toMatch(/tipo não tratado/);
   });
+  it("checkout.created + payment.pending + payment.captured do MESMO checkout = uma venda só (tentativa gerada sem duplicar); depois de falhar, pagar reabre", async () => {
+    await db.execute(sql`delete from vendas`);
+    const n = async () => (await db.select().from(schema.vendas)).length;
+    await enviar("c1", "checkout.created", { id: "chk_AAAA1", amount: 8000, currency: "MXN", createdAt: "2026-10-05T15:00:00Z" });
+    expect(await n()).toBe(1); expect((await db.select().from(schema.vendas))[0].status).toBe("cancelada"); // marcador: conta nas geradas, não na receita
+    const p = await enviar("c2", "payment.pending", { id: "pay_AAAA1", checkoutId: "chk_AAAA1", amount: 8000, currency: "MXN", paymentMethod: "oxxo", createdAt: "2026-10-05T15:01:00Z" });
+    expect(p.json.resultado).toMatch(/virou pendente/); expect(await n()).toBe(1); expect((await db.select().from(schema.vendas))[0].status).toBe("pendente");
+    await enviar("c3", "payment.failed", { id: "pay_AAAA1", checkoutId: "chk_AAAA1", amount: 8000, currency: "MXN" });
+    expect((await db.select().from(schema.vendas))[0].status).toBe("cancelada");
+    const ok = await enviar("c4", "payment.captured", { id: "pay_AAAA1", checkoutId: "chk_AAAA1", amount: 8000, currency: "MXN", paymentMethod: "oxxo", capturedAt: "2026-10-05T15:10:00Z" });
+    expect(ok.json.resultado).toMatch(/aprovada/); expect(await n()).toBe(1); expect((await db.select().from(schema.vendas))[0].status).toBe("aprovada");
+  });
 });

@@ -11,8 +11,8 @@ import { abrirAviso, resolverAvisos } from "./base";
 export async function aplicarEvento(ev: EventoZenith, tipoHeader: string | null, timestampHeader: string | null, eventoId: string): Promise<{ resultado: string; vendaIdOrigem: string | null; ok: boolean }> {
   // saque/antecipação: vão para o caixa (pedido 13), não para as vendas
   const tipoEv = String(ev.type ?? tipoHeader ?? "");
-  const { RE_SAQUE, RE_ANTECIPACAO, aplicarCaixa } = await import("./zenith-caixa");
-  if (RE_SAQUE.test(tipoEv) || RE_ANTECIPACAO.test(tipoEv)) {
+  const { RE_SAQUE, RE_ANTECIPACAO, RE_AJUSTE, aplicarCaixa } = await import("./zenith-caixa");
+  if (RE_SAQUE.test(tipoEv) || RE_ANTECIPACAO.test(tipoEv) || RE_AJUSTE.test(tipoEv)) {
     const msg = await aplicarCaixa(tipoEv, (ev.data ?? {}) as Record<string, unknown>, timestampHeader);
     if (msg) return { resultado: msg, vendaIdOrigem: null, ok: true };
   }
@@ -39,7 +39,9 @@ export async function aplicarEvento(ev: EventoZenith, tipoHeader: string | null,
     await executar((d) => d.insert(schema.vendas).values(nova));
     resultado = `venda ${r.identidade} criada: ${nova.status} (${r.descricao})`;
   } else if (nova.status === "aprovada") {
-    if (existente.status === "pendente") {
+    // pendente, tentativa cancelada ou marcador de checkout que depois foi pago (ex.: falhou e o cliente tentou de novo) viram a venda aprovada
+    const reabre = existente.status === "cancelada" && !String(existente.observacao ?? "").startsWith("duplicada");
+    if (existente.status === "pendente" || reabre) {
       await executar((d) => d.update(schema.vendas).set({ status: "aprovada", aprovadaEm: nova.aprovadaEm, brutoOriginal: nova.brutoOriginal, taxaCambio: nova.taxaCambio, brutoBrl: nova.brutoBrl, taxaPctBrl: nova.taxaPctBrl, taxaFixaBrl: nova.taxaFixaBrl, cambioPctBrl: nova.cambioPctBrl, liquidoBrl: nova.liquidoBrl, reservaBrl: nova.reservaBrl, historico: nova.historico, payload: nova.payload, coletadoEm: new Date() }).where(eq(schema.vendas.id, existente.id)));
       resultado = `venda ${r.identidade} aprovada (era pendente) via ${r.descricao}`;
     } else resultado = `venda ${r.identidade} já registrada como ${existente.idOrigem} (${existente.status})${viaHeuristica ? " [mesmo valor/moeda em até 10 min, família diferente]" : ""}; ${r.descricao} não somou de novo`;
@@ -49,7 +51,10 @@ export async function aplicarEvento(ev: EventoZenith, tipoHeader: string | null,
       resultado = `venda ${r.identidade} pendente → cancelada (${r.descricao})`;
     } else resultado = `venda ${r.identidade} já ${existente.status}; ${r.descricao} ignorado`;
   } else if (nova.status === "pendente") {
-    resultado = `venda ${r.identidade} já ${existente.status}; pending ignorado`;
+    if (existente.status === "cancelada" && (existente.payload as { soCheckout?: boolean } | null)?.soCheckout) {
+      await executar((d) => d.update(schema.vendas).set({ status: "pendente", observacao: null, coletadoEm: new Date() }).where(eq(schema.vendas.id, existente.id)));
+      resultado = `checkout ${r.identidade} virou pendente (payment.pending do mesmo checkout; sem contar duas vezes)`;
+    } else resultado = `venda ${r.identidade} já ${existente.status}; pending ignorado`;
   } else {
     await executar((d) => d.update(schema.vendas).set({ status: nova.status, reembolsadaEm: nova.reembolsadaEm, coletadoEm: new Date() }).where(eq(schema.vendas.id, existente.id)));
     resultado = `venda ${r.identidade} marcada ${nova.status} em ${nova.reembolsadaEm?.toISOString()}`;

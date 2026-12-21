@@ -66,7 +66,7 @@ export async function executar<T>(fn: (db: Db) => Promise<T>, prazoMs = PRAZO_PA
         new Promise<T>((_, rej) => { timer = setTimeout(() => rej(Object.assign(new Error(`${rotulo}: tempo esgotado (${prazoMs / 1000} s)`), { code: "QUERY_TIMEOUT" })), prazoMs); }),
       ]);
     } catch (e) {
-      console.warn(`[db] ${rotulo} falhou após ${Date.now() - t0} ms (tentativa ${tentativa}):`, e instanceof Error ? `${e.message} ${(e as { cause?: Error }).cause?.message ?? ""}`.trim() : e);
+      console.warn(`[db] ${rotulo} falhou após ${Date.now() - t0} ms (tentativa ${tentativa}, região ${process.env.VERCEL_REGION ?? "local"}):`, e instanceof Error ? `${e.message} ${(e as { cause?: Error }).cause?.message ?? ""}`.trim() : e);
       const recuperavel = erroDeConexao(e) || (e as { code?: string })?.code === "QUERY_TIMEOUT";
       if (tentativa === 2 || !recuperavel) throw e;
       reciclarConexao();

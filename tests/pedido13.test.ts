@@ -21,6 +21,16 @@ describe("caixa automático pelo webhook (pedido 13)", () => {
   });
 });
 
+describe("eventos reais da Zenith: payout.* e merchant.financial_adjustment (pedido 14)", () => {
+  it("payout.paid registra o saque; requested/processing esperam; ajuste com 'antecipação' no texto vira antecipação; outro ajuste pede conferência", () => {
+    expect(interpretarCaixa("payout.paid", { id: "po_1", amount: 1_035_208, currency: "MXN", paidAt: "2026-12-14T10:00:00Z" }, null)).toMatchObject({ tipo: "saque_zenith", mxn: 10352.08 });
+    expect(interpretarCaixa("payout.requested", { id: "po_1", amount: 100, currency: "MXN" }, null)).toMatchObject({ ignorar: expect.stringMatching(/aguardando/) });
+    expect(interpretarCaixa("payout.processing", { id: "po_1", amount: 100, currency: "MXN" }, null)).toMatchObject({ ignorar: expect.stringMatching(/aguardando/) });
+    expect(interpretarCaixa("merchant.financial_adjustment", { id: "aj1", type: "Antecipação de recebíveis", amount: 600_060, fee: 12_001, currency: "MXN", createdAt: "2026-12-13T05:04:00Z" }, null)).toMatchObject({ tipo: "antecipacao", mxn: 6000.6, taxaMxn: 120.01 });
+    expect(interpretarCaixa("merchant.financial_adjustment", { id: "aj2", type: "correção", amount: 500, currency: "MXN" }, null)).toMatchObject({ conferir: true });
+  });
+});
+
 describe("venda faltando: dedup mais estrita (pedido 13)", () => {
   it("OXXO e depósito SPEI de mesmo valor em minutos próximos são vendas diferentes", () => {
     expect(mesclaPlausivel(venda("oxxo", null), new Date(t0.getTime() + 60_000), "spei", "MXN", null)).toBe(false);
@@ -39,6 +49,13 @@ describe("venda faltando: dedup mais estrita (pedido 13)", () => {
 });
 
 describe("geradas = tentativas da Zenith (pedido 13)", () => {
+  it("checkout.created é tentativa gerada (marcador cancelada+soCheckout); checkout.canceled e payment.failed/canceled são tentativas canceladas", () => {
+    const c = interpretarEvento({ type: "checkout.created", data: { id: "chk_1", amount: 8000, currency: "MXN" } }, null, null, "e0");
+    expect(c.ok && c.venda.status).toBe("cancelada"); expect(c.ok && (c.venda.payload as { soCheckout?: boolean }).soCheckout).toBe(true);
+    for (const t of ["checkout.canceled", "payment.failed", "payment.canceled"]) { const r = interpretarEvento({ type: t, data: { id: "x_1234", amount: 8000, currency: "MXN" } }, null, null, "e"); expect(r.ok && r.venda.status).toBe("cancelada"); }
+    const semValor = interpretarEvento({ type: "checkout.created", data: { id: "chk_2" } }, null, null, "e1");
+    expect(semValor).toMatchObject({ ok: false, desconhecido: false }); // sem valor não abre aviso de formato desconhecido
+  });
   it("evento de pagamento expirado/falho vira tentativa cancelada (conta nas geradas, não na receita)", () => {
     const r = interpretarEvento({ type: "payment.expired", data: { id: "pay_exp1", amount: 8000, currency: "MXN", paymentMethod: "oxxo", createdAt: "2026-12-20T15:00:00Z" } }, null, null, "ev1");
     expect(r.ok && r.venda.status).toBe("cancelada");

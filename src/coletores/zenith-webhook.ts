@@ -89,9 +89,12 @@ export function verificarAssinatura(h: CabecalhosZenith, corpoBruto: string, seg
 }
 
 export const TIPOS_APROVACAO = ["deposit.credited", "payment.captured", "checkout.succeeded"] as const;
-// Tentativas que não viraram venda (a Zenith as conta em "tentativas"/"geradas"): viram linha "cancelada" (conta no funil, não na receita).
-export const TIPOS_CANCELAMENTO = ["payment.failed", "payment.expired", "payment.canceled", "payment.cancelled", "payment.declined", "checkout.failed", "checkout.expired", "checkout.canceled", "checkout.cancelled"] as const;
-export const TIPOS_TRATADOS = [...TIPOS_APROVACAO, "payment.pending", ...TIPOS_CANCELAMENTO, "payment.refunded", "payment.chargeback"] as const;
+// Eventos da aba "Exemplos" dos webhooks da Zenith (21/12). Tentativa que não virou venda: linha "cancelada" (conta nas geradas, não na receita).
+// checkout.created = tentativa gerada: grava uma linha-marcadora (cancelada + soCheckout) que o payment.pending/captured do MESMO checkout
+// (ligado pelo id do checkout) transforma em pendente/aprovada, sem contar duas vezes.
+export const TIPOS_CANCELAMENTO = ["payment.failed", "payment.canceled", "checkout.canceled", "payment.cancelled", "checkout.cancelled", "payment.expired", "payment.declined"] as const;
+export const TIPOS_CHECKOUT_CRIADO = ["checkout.created"] as const;
+export const TIPOS_TRATADOS = [...TIPOS_APROVACAO, "payment.pending", ...TIPOS_CHECKOUT_CRIADO, ...TIPOS_CANCELAMENTO, "payment.refunded", "payment.chargeback"] as const;
 
 export type EventoZenith = { id?: string; type?: string; data?: Record<string, unknown> };
 export type Interpretacao =
@@ -114,10 +117,11 @@ export function interpretarEvento(ev: EventoZenith, tipoHeader: string | null, t
   const amountRaw = g(d, "amount", "amountCents", "value");
   const amount = typeof amountRaw === "number" ? amountRaw : typeof amountRaw === "string" ? Number(amountRaw) : NaN;
   const ehReembolso = tipo === "payment.refunded" || tipo === "payment.chargeback";
-  if (!Number.isFinite(amount) && !ehReembolso) return { ok: false, motivo: "campo amount ausente ou inválido", desconhecido: true };
+  const soCheckout = (TIPOS_CHECKOUT_CRIADO as readonly string[]).includes(tipo);
+  if (!Number.isFinite(amount) && !ehReembolso) return { ok: false, motivo: "campo amount ausente ou inválido", desconhecido: !soCheckout };
   // moeda = a do evento (ARS, COP, MXN…). Sem moeda válida o evento não vira venda: nunca se assume MXN (22/11: ARS 6.900 virou R$ 2.131).
   const moeda = normalizarMoeda(g(d, "currency", "currencyCode", "moeda"));
-  if (!moeda && !ehReembolso) return { ok: false, motivo: "moeda ausente ou inválida no evento (data.currency)", desconhecido: true };
+  if (!moeda && !ehReembolso) return { ok: false, motivo: "moeda ausente ou inválida no evento (data.currency)", desconhecido: !soCheckout };
   const quando = tsParaDate(g(d, "createdAt", "created_at", "capturedAt", "creditedAt", "paidAt", "occurredAt") as string | number | undefined)
     ?? tsParaDate(timestampHeader ?? undefined) ?? new Date();
   const bruto = Number.isFinite(amount) ? amount / 100 : 0; // centavos → unidades
@@ -135,6 +139,7 @@ export function interpretarEvento(ev: EventoZenith, tipoHeader: string | null, t
   if ((TIPOS_APROVACAO as readonly string[]).includes(tipo)) {
     return { ok: true, identidade, descricao: `${tipo}${metodo ? ` (${metodo})` : ""}`, venda: { ...base, status: "aprovada", criadaEm: quando, aprovadaEm: quando } };
   }
+  if (soCheckout) return { ok: true, identidade, descricao: tipo, venda: { ...base, status: "cancelada", criadaEm: quando, aprovadaEm: null, payload: { ...base.payload, soCheckout: true } } };
   if ((TIPOS_CANCELAMENTO as readonly string[]).includes(tipo)) return { ok: true, identidade, descricao: tipo, venda: { ...base, status: "cancelada", criadaEm: quando, aprovadaEm: null } };
   if (tipo === "payment.pending") return { ok: true, identidade, descricao: tipo, venda: { ...base, status: "pendente", criadaEm: quando, aprovadaEm: null } };
   const quandoReembolso = tsParaDate(g(d, "refundedAt", "refunded_at", "chargebackAt", "occurredAt") as string | number | undefined) ?? quando;
