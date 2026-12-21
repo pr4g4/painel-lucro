@@ -5,6 +5,7 @@ import { recuperarMeta, metaClienteReal } from "@/coletores/meta";
 import { invalidarHistorico } from "@/lib/cache";
 
 export const maxDuration = 60;
+export const preferredRegion = "iad1"; // junto do banco (us-east-1): pedido 13
 export const dynamic = "force-dynamic";
 
 /**

@@ -6,6 +6,7 @@ import { estadoMemoria } from "@/lib/memoria";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
+export const preferredRegion = "iad1"; // junto do banco (us-east-1): pedido 13
 
 /**
  * GET /api/diagnostico (só logado): quem impõe statement_timeout, conexões ativas/esperando, consultas mais lentas

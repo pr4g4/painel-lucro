@@ -5,6 +5,7 @@ import { getIronSession } from "iron-session";
 import { SESSAO_OPCOES, type Sessao } from "@/lib/auth/sessao";
 
 export const maxDuration = 60; // Vercel Hobby permite até 60 s
+export const preferredRegion = "iad1"; // junto do banco (us-east-1): pedido 13
 export const dynamic = "force-dynamic";
 
 /** POST /api/coleta/{fonte|todas}. Autoriza por CRON_SECRET (agendador) ou por sessão de usuário logado (botão "Atualizar agora"). */

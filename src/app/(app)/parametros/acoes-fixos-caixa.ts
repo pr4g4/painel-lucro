@@ -1,6 +1,7 @@
 "use server";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { fromZonedTime } from "date-fns-tz";
 import { db, schema } from "@/db";
 import { invalidarDados } from "@/lib/cache";
@@ -10,7 +11,8 @@ import { recalcularResumos } from "@/lib/resumos";
 export type EstadoGravar = { ok: boolean; mensagem: string } | undefined;
 const num = (s: FormDataEntryValue | null) => Number(String(s ?? "").replace(/\./g, "").replace(",", ".")); // aceita "1.234,56" e "1234,56"
 const numSimples = (s: FormDataEntryValue | null) => { const t = String(s ?? "").trim(); return t.includes(",") ? num(s) : Number(t); }; // "1234.56" também vale
-const depois = async () => { revalidatePath("/"); invalidarDados(); await recalcularResumos().catch(() => null); revalidatePath("/parametros"); };
+// o recálculo dos resumos (várias consultas) roda DEPOIS da resposta: gravar não trava mais a tela (pedido 13: um saque levava mais de 60 s em "Gravando…")
+const depois = async () => { revalidatePath("/"); invalidarDados(); after(async () => { await recalcularResumos().catch(() => null); revalidatePath("/"); }); revalidatePath("/parametros"); };
 const dataIso = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
 
 /** Custos fixos recorrentes: nome, valor, moeda (BRL/USD), mensal/anual, dia da cobrança, início e fim. Valor 0 = "preencher valor". */

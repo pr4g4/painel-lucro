@@ -3,6 +3,7 @@ import { getSessao } from "@/lib/auth/sessao";
 import { FormLogin } from "./form";
 
 export const maxDuration = 30;
+export const preferredRegion = "iad1"; // junto do banco (us-east-1): pedido 13
 export const dynamic = "force-dynamic";
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ volta?: string }> }) {

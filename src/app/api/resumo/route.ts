@@ -7,6 +7,7 @@ import { coletarTudo } from "@/coletores";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+export const preferredRegion = "iad1"; // junto do banco (us-east-1): pedido 13
 
 /**
  * "Atualizar painel" em 1 linha: GET /api/resumo?p=marco_zero (ou qualquer período da URL) → texto

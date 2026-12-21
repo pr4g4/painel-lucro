@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getIronSession } from "iron-session";
 import { SESSAO_OPCOES, type Sessao } from "@/lib/auth/sessao";
 import { provedorAtual } from "@/alertas/provedores";
+export const preferredRegion = "iad1"; // junto do banco (us-east-1): pedido 13
 export const dynamic = "force-dynamic";
 /** GET /api/alertas/teste — manda uma mensagem de teste pelo provedor configurado (só logado). */
 export async function GET(req: NextRequest) {

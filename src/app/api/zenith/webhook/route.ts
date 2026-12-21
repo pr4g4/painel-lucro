@@ -8,6 +8,7 @@ import { abrirAviso } from "@/coletores/base";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
+export const preferredRegion = "iad1"; // junto do banco (us-east-1): pedido 13
 
 /**
  * POST /api/zenith/webhook — ver contrato em src/coletores/zenith-webhook.ts.

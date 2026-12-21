@@ -63,7 +63,7 @@ describe("interpretação dos eventos", () => {
     expect(d.ok && d.venda.status).toBe("chargeback");
   });
   it("tipo não tratado é ignorado; amount ausente marca formato desconhecido", () => {
-    const x = interpretarEvento({ type: "payout.sent", data: {} }, null, null, "e");
+    const x = interpretarEvento({ type: "customer.updated", data: {} }, null, null, "e");
     expect(x.ok).toBe(false); expect(!x.ok && x.desconhecido).toBe(false);
     const y = interpretarEvento({ type: "payment.captured", data: { referenceId: "r" } }, null, null, "e");
     expect(!y.ok && y.desconhecido).toBe(true);
@@ -175,7 +175,7 @@ describe.skipIf(!process.env.DATABASE_URL)("rota do webhook (banco local)", () =
     const ev = (await db.select().from(schema.zenithEventos)).find((x) => x.eventoId === "e10")!;
     expect(ev.payload).toMatchObject({ data: { foo: "bar" } });
     expect((await db.select().from(schema.avisos)).some((a) => a.tipo === "formato_desconhecido")).toBe(true);
-    const outro = await enviar("e11", "payout.sent", { amount: 1 });
+    const outro = await enviar("e11", "customer.updated", { amount: 1 });
     expect(outro.json.resultado).toMatch(/tipo não tratado/);
   });
 });

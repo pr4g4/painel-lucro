@@ -8,6 +8,7 @@ import { varrerDuplicadas } from "@/coletores/zenith";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+export const preferredRegion = "iad1"; // junto do banco (us-east-1): pedido 13
 
 /** GET /api/zenith/reprocessar[?cambio=1] — reprocessa eventos da Zenith com erro e mostra quantas taxas PTAX existem. Sessão "edita" ou CRON_SECRET. */
 export async function GET(req: NextRequest) {

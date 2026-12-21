@@ -89,7 +89,9 @@ export function verificarAssinatura(h: CabecalhosZenith, corpoBruto: string, seg
 }
 
 export const TIPOS_APROVACAO = ["deposit.credited", "payment.captured", "checkout.succeeded"] as const;
-export const TIPOS_TRATADOS = [...TIPOS_APROVACAO, "payment.pending", "payment.refunded", "payment.chargeback"] as const;
+// Tentativas que não viraram venda (a Zenith as conta em "tentativas"/"geradas"): viram linha "cancelada" (conta no funil, não na receita).
+export const TIPOS_CANCELAMENTO = ["payment.failed", "payment.expired", "payment.canceled", "payment.cancelled", "payment.declined", "checkout.failed", "checkout.expired", "checkout.canceled", "checkout.cancelled"] as const;
+export const TIPOS_TRATADOS = [...TIPOS_APROVACAO, "payment.pending", ...TIPOS_CANCELAMENTO, "payment.refunded", "payment.chargeback"] as const;
 
 export type EventoZenith = { id?: string; type?: string; data?: Record<string, unknown> };
 export type Interpretacao =
@@ -133,6 +135,7 @@ export function interpretarEvento(ev: EventoZenith, tipoHeader: string | null, t
   if ((TIPOS_APROVACAO as readonly string[]).includes(tipo)) {
     return { ok: true, identidade, descricao: `${tipo}${metodo ? ` (${metodo})` : ""}`, venda: { ...base, status: "aprovada", criadaEm: quando, aprovadaEm: quando } };
   }
+  if ((TIPOS_CANCELAMENTO as readonly string[]).includes(tipo)) return { ok: true, identidade, descricao: tipo, venda: { ...base, status: "cancelada", criadaEm: quando, aprovadaEm: null } };
   if (tipo === "payment.pending") return { ok: true, identidade, descricao: tipo, venda: { ...base, status: "pendente", criadaEm: quando, aprovadaEm: null } };
   const quandoReembolso = tsParaDate(g(d, "refundedAt", "refunded_at", "chargebackAt", "occurredAt") as string | number | undefined) ?? quando;
   return { ok: true, identidade, descricao: tipo, venda: { ...base, status: tipo === "payment.chargeback" ? "chargeback" : "reembolsada", criadaEm: null, aprovadaEm: null, reembolsadaEm: quandoReembolso } };
@@ -168,7 +171,7 @@ export function coletarIds(obj: unknown, nivel = 0): string[] {
   if (!obj || typeof obj !== "object" || nivel > 3) return [];
   const out: string[] = [];
   for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-    if (/customer|client|clabe|account|bank|card/i.test(k)) continue;
+    if (/customer|client|clabe|account|bank|card|merchant|organization|workspace|tenant|store|seller|owner|wallet|user|product|plan|currency|webhook|endpoint|integration/i.test(k)) continue; // ids que se repetem entre vendas diferentes não identificam a venda
     if ((typeof v === "string" || typeof v === "number") && /(^id$|id$|_id$|reference$|referencia$)/i.test(k) && String(v).length >= 4) out.push(String(v));
     else if (v && typeof v === "object") out.push(...coletarIds(v, nivel + 1));
   }

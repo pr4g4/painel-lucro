@@ -181,7 +181,7 @@ export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: Reembo
   };
 }
 
-const CLASSE_SQL = `case when lower(coalesce(payload->>'metodo_pagamento', payload->>'metodo', payload->'data'->>'paymentMethod', payload->'data'->>'method', '')) like '%oxxo%' then 'oxxo'
+export const CLASSE_SQL = `case when lower(coalesce(payload->>'metodo_pagamento', payload->>'metodo', payload->'data'->>'paymentMethod', payload->'data'->>'method', '')) like '%oxxo%' then 'oxxo'
   when moeda = 'ARS' or lower(coalesce(payload->>'metodo_pagamento', payload->>'metodo', payload->'data'->>'paymentMethod', payload->'data'->>'method', '')) ~ 'cbu|bank_transfer' then 'cbu'
   when lower(coalesce(payload->>'metodo_pagamento', payload->>'metodo', payload->'data'->>'paymentMethod', payload->'data'->>'method', '')) ~ 'spei|clabe' then 'spei'
   when lower(coalesce(payload->>'metodo_pagamento', payload->>'metodo', payload->'data'->>'paymentMethod', payload->'data'->>'method', '')) ~ 'card|tarjeta|credit|debit' then 'cartao' else 'outros' end`;
@@ -207,7 +207,7 @@ export async function carregarCaixa(agora: Date, params: Parametro[], cambio: Ca
   const inicioDia = base ? somarDias(diaBrt(base.data), -margem) : MARCO_DIA;
   const ini = fromZonedTime(`${inicioDia}T00:00:00`, TZ).toISOString();
   const aprovadas = await executar((d) => d.execute(sql`
-    select to_char(aprovada_em at time zone ${TZ}, 'YYYY-MM-DD') as dia, ${sql.raw(CLASSE_SQL)} as metodo,
+    select to_char(aprovada_em at time zone ${TZ}, 'YYYY-MM-DD') as dia, coalesce(classe_pagto, 'outros') as metodo, -- coluna calculada (0012): não lê o payload de cada venda
            to_char(reserva_liberada_em at time zone ${TZ}, 'YYYY-MM-DD') as rl,
            sum(liquido_brl)::float as liquido, sum(reserva_brl)::float as reserva
     from vendas

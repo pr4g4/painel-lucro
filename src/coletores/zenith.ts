@@ -66,7 +66,7 @@ export async function normalizarVenda(v: VendaZenithBruta, fonte = "zenith"): Pr
   const liquidoCalc = brutoBrl - taxaPct - taxaFixa - cambioPct;
   // Reserva retida (não é custo). Se a fonte não informa, usa o parâmetro vigente (% do bruto):
   // conferido com o painel da Zenith: MX$149→114,22, 99→74,21, 199→154,22 = (bruto − 7,99% − 5 − 2%) − 10% do bruto.
-  const reserva = v.reserva != null ? v.reserva * taxaCambio : (v.status === "pendente" ? 0 : brutoBrl * numeroClasse(params, "reserva_zenith_pct", classe, ref, 10) / 100);
+  const reserva = v.reserva != null ? v.reserva * taxaCambio : (v.status === "pendente" || v.status === "cancelada" ? 0 : brutoBrl * numeroClasse(params, "reserva_zenith_pct", classe, ref, 10) / 100);
   const liquidoBrl = v.liquido != null ? v.liquido * taxaCambio + (v.reserva != null ? reserva : 0) : liquidoCalc;
   const aprovadaEm = v.status === "pendente" ? null : d(v.aprovadaEm);
   return {
@@ -116,7 +116,7 @@ export const JANELA_DEDUP_MIN = 10;
  * Mesmo pagamento chegando por famílias diferentes (deposit.credited ↔ payment.captured/checkout.succeeded) sem id em comum:
  * mesmo valor bruto e moeda, aprovação com até 10 min de diferença e família diferente. Só vale entre aprovadas/pendentes.
  */
-export async function acharVendaPorHeuristica(v: { bruto: number; moeda: string; aprovadaEm?: Date | string | null; familia?: string | null; ids?: string[]; id: string; pagador?: string | null }) {
+export async function acharVendaPorHeuristica(v: { bruto: number; moeda: string; aprovadaEm?: Date | string | null; familia?: string | null; ids?: string[]; id: string; pagador?: string | null; metodo?: string | null }) {
   const quando = v.aprovadaEm ? new Date(v.aprovadaEm) : null;
   if (!quando || !v.bruto) return undefined;
   const ini = new Date(quando.getTime() - JANELA_DEDUP_MIN * 60_000), fim = new Date(quando.getTime() + JANELA_DEDUP_MIN * 60_000);
@@ -127,7 +127,28 @@ export async function acharVendaPorHeuristica(v: { bruto: number; moeda: string;
   const minhaFamilia = v.familia ?? "desconhecida";
   // a mais próxima no tempo primeiro: com várias vendas de mesmo valor no mesmo minuto, o par certo é o mais perto
   const ordenadas = rows.map((r) => ({ r, dist: Math.abs((r.aprovadaEm?.getTime() ?? 0) - quando.getTime()) })).sort((a, b) => a.dist - b.dist).map((x) => x.r);
-  return ordenadas.find((r) => podeMesclar(r, minhaFamilia, v.id, v.pagador));
+  return ordenadas.find((r) => podeMesclar(r, minhaFamilia, v.id, v.pagador) && mesclaPlausivel(r, quando, v.metodo ?? null, v.moeda, v.pagador ?? null));
+}
+
+/** Classe de pagamento de uma venda gravada (método do payload). */
+function classeGravada(r: { moeda: string; payload: unknown }): string {
+  const pl = (r.payload ?? {}) as { metodo?: string; data?: { paymentMethod?: string; method?: string } };
+  return classeVenda(r.moeda, String(pl.metodo ?? pl.data?.paymentMethod ?? pl.data?.method ?? ""));
+}
+export const JANELA_ESTRITA_MIN = 2;
+/**
+ * Camada extra da heurística (pedido 13, 21/12: uma venda de 20/12 sumiu por ter sido tomada como duplicada de outra de mesmo valor):
+ *  - classes diferentes (OXXO × SPEI/avulsa) são pagamentos diferentes: dinheiro de loja não chega como depósito SPEI;
+ *  - sem pagador conhecido dos dois lados, só vale a janela estrita (2 min); a janela larga (10 min) exige pagadores conhecidos e compatíveis.
+ */
+export function mesclaPlausivel(r: { moeda: string; payload: unknown; aprovadaEm: Date | null }, quando: Date, meuMetodo: string | null, moeda: string, meuPagador: string | null): boolean {
+  const minha = classeVenda(moeda, meuMetodo ?? "");
+  const dele = classeGravada(r);
+  if ((minha === "oxxo") !== (dele === "oxxo")) return false;
+  const pagadorDele = ((r.payload ?? {}) as { pagador?: string | null }).pagador ?? null;
+  const dist = Math.abs((r.aprovadaEm?.getTime() ?? 0) - quando.getTime());
+  if (meuPagador && pagadorDele) return true; // os dois conhecidos (e já checados por podeMesclar): vale a janela larga
+  return dist <= JANELA_ESTRITA_MIN * 60_000;
 }
 
 /**

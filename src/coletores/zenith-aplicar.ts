@@ -9,6 +9,13 @@ import { normalizarVenda, acharVendaZenith, acharVendaPorHeuristica, mesclarIds 
 import { abrirAviso, resolverAvisos } from "./base";
 
 export async function aplicarEvento(ev: EventoZenith, tipoHeader: string | null, timestampHeader: string | null, eventoId: string): Promise<{ resultado: string; vendaIdOrigem: string | null; ok: boolean }> {
+  // saque/antecipação: vão para o caixa (pedido 13), não para as vendas
+  const tipoEv = String(ev.type ?? tipoHeader ?? "");
+  const { RE_SAQUE, RE_ANTECIPACAO, aplicarCaixa } = await import("./zenith-caixa");
+  if (RE_SAQUE.test(tipoEv) || RE_ANTECIPACAO.test(tipoEv)) {
+    const msg = await aplicarCaixa(tipoEv, (ev.data ?? {}) as Record<string, unknown>, timestampHeader);
+    if (msg) return { resultado: msg, vendaIdOrigem: null, ok: true };
+  }
   const r = interpretarEvento(ev, tipoHeader, timestampHeader, eventoId);
   if (!r.ok) {
     if (r.desconhecido) await abrirAviso("formato_desconhecido", "zenith", `Webhook da Zenith com formato desconhecido (evento ${eventoId}): ${r.motivo}. Payload guardado em zenith_eventos.`);
@@ -19,7 +26,7 @@ export async function aplicarEvento(ev: EventoZenith, tipoHeader: string | null,
   let viaHeuristica = false;
   if (!existente && nova.status === "aprovada") {
     const { familia = null, pagador = null } = (r.venda.payload as { familia?: string; pagador?: string | null }) ?? {};
-    existente = await acharVendaPorHeuristica({ id: r.identidade, bruto: r.venda.bruto, moeda: r.venda.moeda, aprovadaEm: nova.aprovadaEm, familia, ids: r.venda.ids, pagador });
+    existente = await acharVendaPorHeuristica({ id: r.identidade, bruto: r.venda.bruto, moeda: r.venda.moeda, aprovadaEm: nova.aprovadaEm, familia, ids: r.venda.ids, pagador, metodo: (r.venda.payload as { metodo?: string })?.metodo ?? null });
     viaHeuristica = !!existente;
   }
   if (existente) await mesclarIds(existente.id, [r.identidade, ...(r.venda.ids ?? [])], (r.venda.payload as { familia?: string; pagador?: string | null }) ?? {});
@@ -36,6 +43,11 @@ export async function aplicarEvento(ev: EventoZenith, tipoHeader: string | null,
       await executar((d) => d.update(schema.vendas).set({ status: "aprovada", aprovadaEm: nova.aprovadaEm, brutoOriginal: nova.brutoOriginal, taxaCambio: nova.taxaCambio, brutoBrl: nova.brutoBrl, taxaPctBrl: nova.taxaPctBrl, taxaFixaBrl: nova.taxaFixaBrl, cambioPctBrl: nova.cambioPctBrl, liquidoBrl: nova.liquidoBrl, reservaBrl: nova.reservaBrl, historico: nova.historico, payload: nova.payload, coletadoEm: new Date() }).where(eq(schema.vendas.id, existente.id)));
       resultado = `venda ${r.identidade} aprovada (era pendente) via ${r.descricao}`;
     } else resultado = `venda ${r.identidade} já registrada como ${existente.idOrigem} (${existente.status})${viaHeuristica ? " [mesmo valor/moeda em até 10 min, família diferente]" : ""}; ${r.descricao} não somou de novo`;
+  } else if (nova.status === "cancelada") {
+    if (existente.status === "pendente") {
+      await executar((d) => d.update(schema.vendas).set({ status: "cancelada", observacao: `tentativa não paga (${r.descricao}) em ${new Date().toISOString()}`, coletadoEm: new Date() }).where(eq(schema.vendas.id, existente.id)));
+      resultado = `venda ${r.identidade} pendente → cancelada (${r.descricao})`;
+    } else resultado = `venda ${r.identidade} já ${existente.status}; ${r.descricao} ignorado`;
   } else if (nova.status === "pendente") {
     resultado = `venda ${r.identidade} já ${existente.status}; pending ignorado`;
   } else {
@@ -152,4 +164,37 @@ export async function corrigirMoedasVendas(): Promise<{ corrigidas: string[]; ag
   if (aguardando.length) await abrirAviso("sem_cambio", "zenith", `${aguardando.length} venda(s) da Zenith em moeda sem taxa de câmbio (${[...new Set(aguardando.map((x) => x.split(": ")[1]))].join(", ")}): fora da receita até a taxa chegar. A coleta de câmbio tenta a cada 10 min.`);
   else if (rows.length) await resolverAvisos("zenith", "sem_cambio");
   return { corrigidas, aguardandoCambio: aguardando };
+}
+
+/**
+ * Pedido 13 (21/12): eventos de aprovação que foram absorvidos por outra venda só por terem o mesmo valor em até 10 min são
+ * revistos pelas regras novas (classe de pagamento diferente, janela estrita sem pagador conhecido). Os que não valem mais viram venda própria.
+ * Roda a cada coleta, só nos últimos 5 dias; idempotente (o evento revisado perde a marca "[mesmo valor/moeda…").
+ */
+export async function recuperarMesclasSuspeitas(): Promise<string[]> {
+  const { mesclaPlausivel } = await import("./zenith");
+  const eventos = await executar((d) => d.select().from(schema.zenithEventos)
+    .where(and(eq(schema.zenithEventos.assinaturaOk, true), like(schema.zenithEventos.resultado, "%[mesmo valor/moeda%"), sql`${schema.zenithEventos.recebidoEm} >= now() - interval '5 days'`))
+    .orderBy(schema.zenithEventos.recebidoEm).limit(100), 10000, "mesclas suspeitas");
+  const feitos: string[] = [];
+  for (const e of eventos) {
+    const pl = (e.payload ?? {}) as EventoZenith & { corpoBruto?: string };
+    const ev: EventoZenith = pl.corpoBruto && !pl.data ? (() => { try { return JSON.parse(pl.corpoBruto!); } catch { return pl; } })() : pl;
+    const r = interpretarEvento(ev, e.tipo, e.timestampZenith ? String(e.timestampZenith.getTime()) : null, e.eventoId);
+    if (!r.ok || r.venda.status !== "aprovada" || !r.venda.aprovadaEm) continue;
+    const meusIds = [r.identidade, ...(r.venda.ids ?? [])];
+    const existente = await acharVendaZenith(meusIds);
+    let criou = false;
+    if (existente && !meusIds.includes(existente.idOrigem)) {
+      const { familia = null, pagador = null, metodo = null } = (r.venda.payload as { familia?: string; pagador?: string | null; metodo?: string | null }) ?? {};
+      const quando = new Date(r.venda.aprovadaEm);
+      if (!mesclaPlausivel(existente, quando, metodo, r.venda.moeda, pagador) || familia === ((existente.payload ?? {}) as { familia?: string }).familia) {
+        const c = await criarVendaDoEvento(e.eventoId);
+        criou = c.ok; if (c.ok) feitos.push(`${e.eventoId}: ${c.resultado}`);
+      }
+    }
+    await executar((d) => d.update(schema.zenithEventos).set({ resultado: (e.resultado ?? "").replace("[mesmo valor/moeda", criou ? "[revisado: virou venda própria; era mesmo valor/moeda" : "[revisado: mescla mantida; mesmo valor/moeda") }).where(eq(schema.zenithEventos.id, e.id)));
+  }
+  if (feitos.length) await abrirAviso("mesclas_recuperadas", "zenith", `${feitos.length} venda(s) da Zenith que tinham sido tomadas como duplicadas foram recriadas (regras de dedup mais estritas): ${feitos.slice(0, 5).join(" · ")}`);
+  return feitos;
 }

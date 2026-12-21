@@ -5,6 +5,7 @@
  */
 import { sql } from "drizzle-orm";
 import { db } from "./index";
+import { CLASSE_SQL } from "@/lib/caixa";
 
 type Pendencia = { migracao: string; item: string; comando: string };
 
@@ -22,6 +23,12 @@ const ITENS: { migracao: string; item: string; existe: string; comando: string }
   { migracao: "0009_custos_fixos_e_caixa.sql", item: "tabela caixa_registros", existe: "select 1 from information_schema.tables where table_name = 'caixa_registros'", comando: "CREATE TABLE IF NOT EXISTS caixa_registros (id serial PRIMARY KEY NOT NULL, tipo text NOT NULL, data timestamp with time zone NOT NULL, valor numeric(18, 2) NOT NULL, valor2 numeric(18, 2), moeda text DEFAULT 'BRL' NOT NULL, observacao text, criado_em timestamp with time zone DEFAULT now() NOT NULL)" },
   { migracao: "0010_caixa_detalhe.sql", item: "colunas caixa_registros.a_liberar/reserva", existe: "select 1 from information_schema.columns where table_name = 'caixa_registros' and column_name = 'reserva_ate'", comando: "ALTER TABLE caixa_registros ADD COLUMN IF NOT EXISTS a_liberar numeric(18, 2); ALTER TABLE caixa_registros ADD COLUMN IF NOT EXISTS a_liberar_ate date; ALTER TABLE caixa_registros ADD COLUMN IF NOT EXISTS reserva numeric(18, 2); ALTER TABLE caixa_registros ADD COLUMN IF NOT EXISTS reserva_ate date" },
   { migracao: "0004_aporte_e_ads.sql", item: "valor 'aporte' no enum tipo_manual", existe: "select 1 from pg_enum e join pg_type t on t.oid = e.enumtypid where t.typname = 'tipo_manual' and e.enumlabel = 'aporte'", comando: "ALTER TYPE tipo_manual ADD VALUE IF NOT EXISTS 'aporte'" },
+  // 0012 (pedido 13, 21/12): consultas leves. A classe de pagamento vira coluna calculada (o caixa não lê mais o payload de cada venda) e índices.
+  { migracao: "0012_leveza.sql", item: "coluna vendas.classe_pagto", existe: "select 1 from information_schema.columns where table_name = 'vendas' and column_name = 'classe_pagto'", comando: `ALTER TABLE vendas ADD COLUMN IF NOT EXISTS classe_pagto text GENERATED ALWAYS AS (${CLASSE_SQL.replace(/\s+/g, " ")}) STORED` },
+  { migracao: "0012_leveza.sql", item: "índice vendas_zenith_aprovada", existe: "select 1 from pg_indexes where indexname = 'vendas_zenith_aprovada'", comando: "CREATE INDEX IF NOT EXISTS vendas_zenith_aprovada ON vendas (aprovada_em) WHERE fonte = 'zenith' AND aprovada_em IS NOT NULL" },
+  { migracao: "0012_leveza.sql", item: "índice avisos_criado", existe: "select 1 from pg_indexes where indexname = 'avisos_criado'", comando: "CREATE INDEX IF NOT EXISTS avisos_criado ON avisos (criado_em DESC)" },
+  { migracao: "0012_leveza.sql", item: "índice avisos_abertos", existe: "select 1 from pg_indexes where indexname = 'avisos_abertos'", comando: "CREATE INDEX IF NOT EXISTS avisos_abertos ON avisos (tipo, fonte) WHERE resolvido_em IS NULL" },
+  { migracao: "0012_leveza.sql", item: "índice caixa_registros_data", existe: "select 1 from pg_indexes where indexname = 'caixa_registros_data'", comando: "CREATE INDEX IF NOT EXISTS caixa_registros_data ON caixa_registros (data)" },
 ];
 
 const g = globalThis as unknown as { __esquemaOk?: number };

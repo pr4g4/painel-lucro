@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessao } from "@/lib/auth/sessao";
 import { lerVivo } from "@/lib/resumos";
+export const preferredRegion = "iad1"; // junto do banco (us-east-1): pedido 13
 
 export const dynamic = "force-dynamic";
 

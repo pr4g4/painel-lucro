@@ -86,7 +86,7 @@ export async function carregarAtendimentos(agora = new Date(), opcoes: { gravar?
   }
   if (gravar && upserts.length) {
     try {
-      await executar((d) => d.insert(schema.atendimentosDia).values(upserts.map((u) => ({ ...u, atualizadoEm: new Date() }))).onConflictDoUpdate({ target: [schema.atendimentosDia.dia, schema.atendimentosDia.numero], set: { meta: sql`excluded.meta`, atualizadoEm: sql`excluded.atualizado_em` } }), 8000, "gravar atendimentos");
+      await executar((d) => d.insert(schema.atendimentosDia).values(upserts.map((u) => ({ ...u, atualizadoEm: new Date() }))).onConflictDoUpdate({ target: [schema.atendimentosDia.dia, schema.atendimentosDia.numero], set: { meta: sql`excluded.meta`, atualizadoEm: sql`excluded.atualizado_em` }, setWhere: sql`${schema.atendimentosDia.meta} is distinct from excluded.meta` }), 15000, "gravar atendimentos");
     } catch (e) { console.warn("[atendimentos] histórico não gravado:", e instanceof Error ? e.message : e); }
   }
   // dias mais antigos que a janela: o que ficou gravado

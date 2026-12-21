@@ -9,6 +9,7 @@ import { invalidarDados } from "@/lib/cache";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
+export const preferredRegion = "iad1"; // junto do banco (us-east-1): pedido 13
 
 const TZ = "America/Sao_Paulo";
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));

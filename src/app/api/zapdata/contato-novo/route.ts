@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { db, schema } from "@/db";
+export const preferredRegion = "iad1"; // junto do banco (us-east-1): pedido 13
 
 export const dynamic = "force-dynamic";
 

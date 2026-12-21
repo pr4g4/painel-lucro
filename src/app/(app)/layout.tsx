@@ -7,6 +7,7 @@ import { BarraHoje } from "@/components/barra-hoje";
 import { SoForaDaInicial } from "@/components/so-fora-da-inicial";
 
 export const maxDuration = 60;
+export const preferredRegion = "iad1"; // junto do banco (us-east-1): pedido 13
 export const dynamic = "force-dynamic";
 
 /** Casca sem banco: só a sessão (cookie). Avisos, barra Hoje e faixas chegam depois por streaming. */
