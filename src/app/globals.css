@@ -331,3 +331,6 @@ a, button, select, input, summary, label { touch-action: manipulation; }
 .folha-inner { width: 100%; background: var(--surface); border-radius: 16px 16px 0 0; border-top: 1px solid var(--border); padding: 14px 16px calc(80px + env(safe-area-inset-bottom)); max-height: 80vh; overflow-y: auto; }
 .folha .nav-sub { font-size: 17px; padding: 12px 10px; }
 @media (min-width: 768px) { .barra-inferior, .folha { display: none !important; } } /* CSS sem camada vence o md:hidden do Tailwind; esconder aqui */
+
+.hero-sacavel { margin-top: 10px; font-size: 14px; }
+.hero-sacavel b { font-size: 16px; margin-left: 4px; }

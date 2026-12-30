@@ -125,6 +125,9 @@ export type ResultadoDRE = {
     zapdata: number;
     taxasFinanceiras: number; // taxas de antecipação de recebíveis no período (já dentro de custosTotais)
     cambioSaque: number; // câmbio no saque no período: MX$ × PTAX do dia − R$ recebido no PIX (já dentro de custosTotais)
+    cambioSaqueProvisionado: number; // parte do câmbio do saque descontada por venda aprovada (provisão)
+    cambioSaqueAjuste: number; // diferença entre a perda real dos saques do período e a provisionada (pode ser negativa)
+    provisaoSaquePct: number; // % de provisão usado (calibrado pelos saques registrados ou fixo em /parametros)
     recebidoPix: number; // R$ que de fato saiu da Zenith em PIX no período (informativo)
     custosFixos: number; // lista de custos fixos recorrentes (inclui o ZapData migrado), já dentro de custosTotais
     ia: number;

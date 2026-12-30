@@ -80,6 +80,20 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
           <div className="hero-sub num">
             {varLucro.texto && <span className={varLucro.bom == null ? "" : varLucro.bom ? "pos" : "neg"}>{varLucro.texto}</span>}
           </div>
+          {(() => {
+            // Lucro sacável (pedido 15): lucro líquido do período − reserva da Zenith ainda presa (conferida × câmbio do dia)
+            const base = r.caixa?.zenith.base; const tx = r.caixa?.taxaMxn ?? taxaMxn;
+            const reservaBrl = base && (base.reservaMxn ?? 0) > 0 && tx ? (base.reservaMxn ?? 0) * tx : 0;
+            if (reservaBrl <= 0) return null;
+            const sacavel = t.lucroLiquido - reservaBrl;
+            const ate = base?.reservaAte ? formatInTimeZone(new Date(`${base.reservaAte}T12:00:00Z`), "UTC", "dd/MM/yyyy") : null;
+            return (
+              <div className="hero-sacavel num" title="lucro líquido do período − reserva da Zenith ainda retida (valor conferido na Zenith, convertido pelo câmbio de hoje)">
+                <span className="text-ink-3">Lucro sacável</span> <b className={sacavel < 0 ? "neg" : "pos"}>{money(sacavel)}</b>
+                <div className="text-ink-3 text-xs">{money(reservaBrl)} do lucro está preso na reserva da Zenith{ate ? <> até {ate}</> : null} (MX$ {Math.round(base?.reservaMxn ?? 0).toLocaleString("pt-BR")}).</div>
+              </div>
+            );
+          })()}
         </section>
 
         <StatusLinha ultimaOkIso={ultimaOk ? new Date(ultimaOk).toISOString() : null} agendadorOk={agendadorOk} />
@@ -127,7 +141,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
                 <div className="bloco-k">Custos fixos do período <span className="text-ink-3">· já descontados do lucro</span></div>
                 <div className="bloco-linha"><div className="bloco-v num">{money(cf)}</div></div>
                 <div className={`bloco-s num ${bom == null ? "" : bom ? "pos" : "neg"}`} title={v.texto}>{!v.texto ? "" : v.bom == null ? `= ${corpo}` : `${v.texto.startsWith("+") ? "▲" : "▼"} ${corpo}`}</div>
-                {((t.taxasFinanceiras ?? 0) !== 0 || (t.cambioSaque ?? 0) !== 0) && <div className="bloco-s text-ink-3 num">+ taxas financeiras {money(t.taxasFinanceiras ?? 0)} · câmbio no saque {money(t.cambioSaque ?? 0)} (também descontados do lucro)</div>}
+                {((t.taxasFinanceiras ?? 0) !== 0 || (t.cambioSaque ?? 0) !== 0) && <div className="bloco-s text-ink-3 num">+ taxas financeiras {money(t.taxasFinanceiras ?? 0)} · câmbio do saque {money(t.cambioSaque ?? 0)}{(t.provisaoSaquePct ?? 0) > 0 ? ` (provisionado: ${String(t.provisaoSaquePct.toFixed(2)).replace(".", ",")}% de cada venda aprovada; o saque só ajusta a diferença)` : ""} (também descontados do lucro)</div>}
                 {sem.length > 0 && <div className="bloco-aviso"><a href="/parametros#fixos">preencher valor: {sem.join(", ")}</a></div>}
               </div>
             </section>

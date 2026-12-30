@@ -2,8 +2,9 @@ import { describe, it, expect } from "vitest";
 import { calcularDRE, type Entrada } from "../src/lib/calculo";
 import { custosFixosNoPeriodo, valorDoDia, cicloMensal, cicloAnual, datasDeCobranca, cobrancasEmBrl, type CustoFixoCalc } from "../src/lib/calculo/fixos";
 import { calcularCaixa, type LinhaVendaCaixa, type RegistroCaixa } from "../src/lib/caixa";
-import { financeirosDe } from "../src/lib/calculo/financeiros";
-import { brt, MARCO_ZERO, TZ, parametrosPadrao, opcoes, TAXA_USD } from "./fixtures";
+import { financeirosDe, calibrarProvisaoSaque } from "../src/lib/calculo/financeiros";
+import { adicionalCartaoPct, calibrarSpreadCartao } from "../src/lib/calculo/parametros";
+import { brt, MARCO_ZERO, TZ, parametrosPadrao, opcoes, TAXA_USD, vendaZenithPorLiquido } from "./fixtures";
 
 const P = (a: string, b: string) => ({ inicio: brt(a), fim: brt(b) });
 const perto = (a: number, b: number, tol = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(tol);
@@ -174,8 +175,8 @@ describe("custos financeiros: antecipação e câmbio no saque (pedido 10)", () 
     perto(f[0].custoBrl, 62 * 0.3); perto(f[1].custoBrl, 13900 * 0.3 - 3800); perto(f[1].recebidoBrl, 3800);
     const base: Entrada = { periodo: P("2026-12-01T00:00", "2026-12-10T00:00"), parametros: parametrosPadrao(), vendas: [], lancamentos: [], manuais: [], opcoes: opcoes({ marcoZero: MARCO_ZERO, cambio: cambio03 }) };
     const sem = calcularDRE(base).totais, com = calcularDRE({ ...base, financeiros: f }).totais;
-    perto(com.taxasFinanceiras, 62 * 0.3); perto(com.cambioSaque, 13900 * 0.3 - 3800); perto(com.recebidoPix, 3800);
-    perto(sem.lucroBruto - com.lucroBruto, 62 * 0.3 + 13900 * 0.3 - 3800);
+    perto(com.taxasFinanceiras, 62 * 0.3); perto(com.cambioSaque, 0); /* sem vendas no período: a perda toda já estaria provisionada nas vendas */ perto(com.recebidoPix, 3800);
+    perto(sem.lucroBruto - com.lucroBruto, 62 * 0.3);
     // fora do período não entra
     perto(calcularDRE({ ...base, periodo: P("2026-12-09T00:00", "2026-12-10T00:00"), financeiros: f }).totais.taxasFinanceiras, 0);
   });
@@ -219,5 +220,37 @@ describe("cobranças dos custos fixos (pedido 11)", () => {
   it("em R$: dólar pelo câmbio do dia da cobrança × (1 + IOF)", () => {
     const r = cobrancasEmBrl([fixo({ valor: 29, moeda: "USD", diaCobranca: 17, inicio: "2026-10-17", nome: "HeyGen" }), fixo({ valor: 119, nome: "ZapData", diaCobranca: 12 })], "2026-12-10", "2026-12-17", cambioUsd(5), () => 3.5);
     perto(r.find((x) => x.nome === "HeyGen")!.brl, 29 * 5 * 1.035); perto(r.find((x) => x.nome === "ZapData")!.brl, 119);
+  });
+});
+
+describe("pedido 15: câmbio do saque provisionado por venda e spread do cartão", () => {
+  const cambio03 = () => 0.3;
+  const saque = { tipo: "saque_zenith", data: brt("2026-12-08T00:49"), valor: 10000, valor2: 2850, moeda: "MXN" }; // base R$ 3.000, perda real R$ 150 = 5%
+  it("calibra o percentual pelos saques e provisiona nas vendas; o saque só registra a diferença", () => {
+    const f = financeirosDe([saque], cambio03);
+    perto(calibrarProvisaoSaque(f) ?? -1, 5);
+    const v1 = vendaZenithPorLiquido(900, brt("2026-12-05T10:00"));
+    const base: Entrada = { periodo: P("2026-12-01T00:00", "2026-12-10T00:00"), parametros: parametrosPadrao(), vendas: [v1], lancamentos: [], manuais: [], financeiros: f, opcoes: opcoes({ marcoZero: MARCO_ZERO, cambio: cambio03 }) };
+    const t = calcularDRE(base).totais;
+    perto(t.provisaoSaquePct, 5); perto(t.cambioSaqueProvisionado, 45); perto(t.cambioSaqueAjuste, 0); perto(t.cambioSaque, 45);
+    // vendas de 3.000 líquidos em outro dia + o saque: provisão 150 no total = perda real, sem contar duas vezes
+    const v2 = vendaZenithPorLiquido(2100, brt("2026-12-06T10:00"));
+    perto(calcularDRE({ ...base, vendas: [v1, v2] }).totais.cambioSaque, 150);
+    // período só do saque (sem vendas): o ajuste é a diferença real − provisionado (zero quando bate)
+    perto(calcularDRE({ ...base, periodo: P("2026-12-08T00:00", "2026-12-09T00:00") }).totais.cambioSaque, 0);
+    // percentual fixo em /parametros vale no lugar do calibrado
+    const fixo = parametrosPadrao().map((p) => (p.chave === "cambio_saque_provisao_pct" ? { ...p, valor: "4" } : p));
+    const t4 = calcularDRE({ ...base, parametros: fixo }).totais;
+    perto(t4.provisaoSaquePct, 4); perto(t4.cambioSaqueProvisionado, 36); perto(t4.cambioSaqueAjuste, 150 - 120);
+  });
+  it("spread do cartão: auto calibra pelas cobranças reais contra a PTAX; número digitado vale; entra no custo fixo em dólar", () => {
+    const ptax = () => 5.8; // 6,041/5,8 − 1 ≈ 4,16% e 6,026/5,8 − 1 ≈ 3,90%
+    const auto = parametrosPadrao().map((p) => (p.chave === "spread_cartao_pct" ? { ...p, valor: "auto" } : p));
+    const sp = calibrarSpreadCartao(ptax) ?? -1;
+    perto(sp, ((6.041 / 5.8 - 1) + (6.026 / 5.8 - 1)) / 2 * 100, 1e-9);
+    perto(adicionalCartaoPct(auto, ptax, new Date("2026-12-20T15:00:00Z")), ((1 + sp / 100) * 1.035 - 1) * 100, 1e-9);
+    const manual = parametrosPadrao().map((p) => (p.chave === "spread_cartao_pct" ? { ...p, valor: "2" } : p));
+    perto(adicionalCartaoPct(manual, ptax, new Date("2026-12-20T15:00:00Z")), (1.02 * 1.035 - 1) * 100, 1e-9);
+    expect(calibrarSpreadCartao(() => null)).toBeNull();
   });
 });

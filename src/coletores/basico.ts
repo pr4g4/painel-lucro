@@ -45,7 +45,7 @@ export async function semearTaxasZenith(): Promise<string[]> {
   const linhas: [string, string, Date, string][] = [];
   for (const c of ["spei", "oxxo"]) {
     linhas.push([`taxa_zenith_pct_${c}`, "5.99", spei, `Regra atual da Zenith (Minhas taxas, 10/12/2026) para ${c.toUpperCase()}: 5,99% + MX$ 5. Vigência assumida a partir de 10/12; ajuste se começou antes.`]);
-    linhas.push([`cambio_zenith_pct_${c}`, "0", spei, `Na regra atual não há câmbio de 2% por venda (o custo do câmbio entra no saque).`]);
+    linhas.push([`cambio_zenith_pct_${c}`, "0", spei, `Na regra atual não há câmbio de 2% por venda (o custo do câmbio do saque é provisionado por venda pelo parâmetro cambio_saque_provisao_pct; mantenha este em 0 para não contar duas vezes).`]);
     linhas.push([`reserva_zenith_pct_${c}`, "5", spei, `Reserva atual de ${c.toUpperCase()}: 5% do bruto, liberada em D+30.`]);
   }
   linhas.push(["taxa_zenith_pct_cbu", "7.99", cbu, "CBU (Argentina): 7,99% + ARS 1.400 (parâmetro taxa_zenith_fixa_ars)."], ["cambio_zenith_pct_cbu", "0", cbu, "Sem câmbio de 2% por venda."],

@@ -7,7 +7,7 @@ export const brt = (s: string) => new Date(`${s}-03:00`); // "2026-10-02T14:30" 
 
 export function parametrosPadrao(): Parametro[] {
   return Object.entries(PARAMETROS_PADRAO).map(([chave, { valor }]) => ({
-    chave, valor, vigenciaInicio: new Date("2026-09-01T03:00:00Z"), vigenciaFim: null,
+    chave, valor: chave === "spread_cartao_pct" ? "0" : valor, vigenciaInicio: new Date("2026-09-01T03:00:00Z"), vigenciaFim: null,
   }));
 }
 

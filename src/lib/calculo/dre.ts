@@ -1,8 +1,9 @@
 import type { Entrada, LinhaDRE, ResultadoDRE, VendaCalc, LancamentoCalc, Periodo } from "./tipos";
-import { numeroVigente, textoVigente, fatorImpostoMeta } from "./parametros";
+import { numeroVigente, textoVigente, fatorImpostoMeta, adicionalCartaoPct } from "./parametros";
 import { dentro } from "./periodo";
 import { valorBrlNoPeriodo } from "./recorrentes";
 import { custosFixosNoPeriodo } from "./fixos";
+import { calibrarProvisaoSaque } from "./financeiros";
 
 const soma = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const qtd = (xs: { quantidade?: number }[]) => soma(xs.map((x) => x.quantidade ?? 1)); // linhas agregadas valem por várias
@@ -100,14 +101,22 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
   const entradasManuais = soma(entradasItens.map((i) => i.brl));
 
   // ---------- Custos fixos recorrentes (lista em /parametros; ZapData, Claude, etc.), diluídos por dia; USD com câmbio do dia + IOF do cartão ----------
-  const fixos = custosFixosNoPeriodo(e.custosFixos ?? [], p, op.tz, op.cambio, (d) => numeroVigente(params, "iof_cartao_pct", d, 3.5));
+  const fixos = custosFixosNoPeriodo(e.custosFixos ?? [], p, op.tz, op.cambio, (d) => adicionalCartaoPct(params, op.cambio, d));
   for (const f of fixos) if (f.indisponivel) avisos.push(`Custo fixo "${f.nome}": ${f.indisponivel}`);
   const custosFixos = soma(fixos.map((f) => f.brl));
 
   // ---------- Custos financeiros (registros de caixa: antecipação e saque) ----------
   const fin = (e.financeiros ?? []).filter((f) => dentro(f.instante, p));
   const taxasFinanceiras = soma(fin.filter((f) => f.tipo === "taxas_financeiras").map((f) => f.custoBrl));
-  const cambioSaque = soma(fin.filter((f) => f.tipo === "cambio_saque").map((f) => f.custoBrl));
+  // Câmbio do saque PROVISIONADO por venda (pedido 15): % calibrado pelos saques registrados (ou fixo em /parametros) sobre o líquido de cada venda
+  // aprovada; no saque entra só a diferença entre a perda real e a provisionada (sem contar duas vezes). Sem saque registrado e sem % fixo, não provisiona.
+  const txtProv = textoVigente(params, "cambio_saque_provisao_pct", new Date(Math.min(p.fim.getTime() - 1, Date.now())), "auto").trim().replace(",", ".");
+  const provManual = txtProv !== "" && txtProv !== "auto" && Number.isFinite(Number(txtProv)) ? Number(txtProv) : null;
+  const provisaoSaquePct = provManual ?? calibrarProvisaoSaque(e.financeiros ?? []) ?? 0;
+  const saquesNoPeriodo = fin.filter((f) => f.tipo === "cambio_saque");
+  const cambioSaqueProvisionado = aprovadasNoPeriodo.reduce((s, v) => s + Math.max(0, v.liquidoBrl) * provisaoSaquePct / 100, 0);
+  const cambioSaqueAjuste = soma(saquesNoPeriodo.map((f) => (f.baseBrl != null && provisaoSaquePct > 0 ? f.custoBrl - f.baseBrl * provisaoSaquePct / 100 : f.custoBrl)));
+  const cambioSaque = cambioSaqueProvisionado + cambioSaqueAjuste;
   const recebidoPix = soma(fin.map((f) => f.recebidoBrl));
 
   const iaTotal = iaKie + iaOpenai + iaManual;
@@ -172,7 +181,7 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
     L("zapdata", "(−) ZapData diluído", -zapdata, 1),
     L("custos_fixos", "(−) Custos fixos", -custosFixos, 1, { filhos: [...fixos].sort((a, b) => b.brl - a.brl).map((f) => L(`custos_fixos:${f.nome}`, f.semValor ? `${f.nome} (preencher valor)` : f.nome, -f.brl, 2)) }),
     L("taxas_financeiras", "(−) Taxas financeiras (antecipação)", -taxasFinanceiras, 1),
-    L("cambio_saque", "(−) Câmbio no saque", -cambioSaque, 1),
+    L("cambio_saque", "(−) Câmbio no saque (provisionado por venda + ajuste do saque)", -cambioSaque, 1),
     L("ia", "(−) IA", -iaTotal, 1, {
       filhos: [L("ia:kie", "kie.ai", -iaKie, 2), L("ia:openai", "OpenAI", -iaOpenai, 2), ...(iaManual ? [L("ia:manual", "IA (manual)", -iaManual, 2)] : [])],
     }),
@@ -191,7 +200,7 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
     linhas,
     totais: {
       receitaBrutaMxn, receitaBrutaBrl, taxaZenithPct, taxaZenithFixa, cambioZenith, reembolsos, receitaLiquida,
-      metaExibido, metaImposto, metaComImposto, tiktokExibido, tiktokImposto, tiktokComImposto, anunciosComImposto, zapdata, custosFixos, taxasFinanceiras, cambioSaque, recebidoPix, ia: iaTotal, iaKie, iaOpenai, iaManual, operacao, entradasManuais,
+      metaExibido, metaImposto, metaComImposto, tiktokExibido, tiktokImposto, tiktokComImposto, anunciosComImposto, zapdata, custosFixos, taxasFinanceiras, cambioSaque, cambioSaqueProvisionado, cambioSaqueAjuste, provisaoSaquePct, recebidoPix, ia: iaTotal, iaKie, iaOpenai, iaManual, operacao, entradasManuais,
       custosTotais, lucroBruto, impostoLucro, lucroLiquido, porSocio: lucroLiquido / 2,
       reservaRetida, pendentesQtd: qtd(pendentes), pendentesValor, numVendas, numReembolsos: qtd(reembolsadasNoPeriodo),
     },

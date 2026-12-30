@@ -20,6 +20,7 @@ import { sql } from "drizzle-orm";
 import { fromZonedTime } from "date-fns-tz";
 import { executar } from "@/db";
 import { numeroVigente, parametroVigente, fatorImpostoMeta, type Parametro, type CambioFn } from "@/lib/calculo";
+import { adicionalCartaoPct } from "@/lib/calculo/parametros";
 import { cobrancasEmBrl, type CustoFixoCalc } from "@/lib/calculo/fixos";
 
 const TZ = process.env.APP_TZ ?? "America/Sao_Paulo";
@@ -247,7 +248,7 @@ export async function gastosDesde(desde: Date, agora: Date, params: Parametro[],
     gastoAds += a.valor * fatorImpostoMeta(numeroVigente(params, a.fonte === "tiktok" ? "imposto_tiktok_pct" : "imposto_meta_pct", quando, a.fonte === "tiktok" ? 0 : 12.15));
   }
   const apos = diaBrt(desde), ate = diaBrt(agora);
-  const iof = (dia: Date) => numeroVigente(params, "iof_cartao_pct", dia, 3.5);
+  const iof = (dia: Date) => adicionalCartaoPct(params, cambio, dia);
   const fixos = cobrancasEmBrl(custosFixos, apos, ate, cambio, iof).reduce((s, c) => s + c.brl, 0);
   const rec = await executar((d) => d.execute(sql`select fonte, instante, valor_original::float as valor from lancamentos where tipo = 'recarga_ia' and instante > ${d0}::timestamptz and instante <= ${agora.toISOString()}::timestamptz`), 8000, "recargas de IA desde o saldo") as unknown as { fonte: string; instante: string | Date; valor: number }[];
   let recargas = 0;
