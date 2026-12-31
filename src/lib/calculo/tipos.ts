@@ -52,6 +52,7 @@ export type LancamentoCalc = {
   frente: string | null; // nome da frente (já resolvido pela campanha)
   historico: boolean;
   estimado: boolean;
+  outroNegocio?: boolean; // campanha de OUTRO negócio (nome com GELATINAS): fora do lucro das restaurações, mostrada à parte (pedido 18)
   quantidade?: number; // linha agregada: quantos lançamentos ela soma (padrão 1)
 };
 
@@ -123,6 +124,7 @@ export type ResultadoDRE = {
     tiktokComImposto: number;
     anunciosComImposto: number; // Meta + TikTok, com imposto
     zapdata: number;
+    investidoOutros: number; // anúncios (com imposto) de outros negócios (Gelatinas): fora do lucro, saem do caixa
     taxasFinanceiras: number; // taxas de antecipação de recebíveis no período (já dentro de custosTotais)
     cambioSaque: number; // câmbio no saque no período: MX$ × PTAX do dia − R$ recebido no PIX (já dentro de custosTotais)
     cambioSaqueProvisionado: number; // parte do câmbio do saque descontada por venda aprovada (provisão)

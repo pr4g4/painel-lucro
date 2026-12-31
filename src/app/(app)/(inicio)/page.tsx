@@ -107,6 +107,30 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
           })()}
         </section>
 
+        {r.metaDia && r.metaDia.vendasParaPagar != null && (() => {
+          const m = r.metaDia!; const pct = Math.min(100, Math.round((m.vendasHoje / Math.max(1, m.vendasParaPagar!)) * 100));
+          return (
+            <details className="sec-compacta" open>
+              <summary><b>Meta do dia</b> <span className="text-ink-3">{m.pago ? "dia pago ✅" : `faltam ${m.faltam} venda(s) para pagar o dia`}</span></summary>
+              <div className="barra" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><div className={`barra-p ${m.pago ? "pos" : ""}`} style={{ width: `${pct}%` }} /></div>
+              <div className="text-xs text-ink-3 num">{m.vendasHoje} de {m.vendasParaPagar} vendas · anúncio até agora {money(m.anuncio)} + fixos do dia {money(m.fixos)} ÷ líquido médio por venda {money(m.liquidoMedio ?? 0)}</div>
+            </details>
+          );
+        })()}
+        {r.faixa && r.faixa.meses.length > 0 && (
+          <details className="sec-compacta" open>
+            <summary><b>Mês a mês</b> <span className="text-ink-3">lucro líquido desde o marco zero, quinzenas e médias</span></summary>
+            <div className="chips-faixa num">
+              {r.faixa.meses.map((x) => <span key={x.rotulo} className="chip-f"><span className="text-ink-3">{x.rotulo}{x.parcial ? "*" : ""}</span> <b className={x.lucro < 0 ? "neg" : "pos"}>{money(x.lucro)}</b></span>)}
+            </div>
+            <div className="chips-faixa num">
+              {r.faixa.quinzenas.map((x) => <span key={x.rotulo} className="chip-f"><span className="text-ink-3">{x.rotulo}{x.parcial ? "*" : ""}</span> <b className={x.lucro < 0 ? "neg" : "pos"}>{money(x.lucro)}</b></span>)}
+              {r.faixa.media7 != null && <span className="chip-f"><span className="text-ink-3">média/dia 7 dias</span> <b>{money(r.faixa.media7)}</b></span>}
+              {r.faixa.media15 != null && <span className="chip-f"><span className="text-ink-3">15 dias</span> <b>{money(r.faixa.media15)}</b></span>}
+            </div>
+            <div className="text-xs text-ink-3">* período ainda em andamento ou que começou depois do marco zero. Médias: últimos dias completos, sem hoje.</div>
+          </details>
+        )}
         <StatusLinha ultimaOkIso={ultimaOk ? new Date(ultimaOk).toISOString() : null} agendadorOk={agendadorOk} />
 
         <section className="blocos" aria-label="Números do período">
@@ -153,6 +177,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
                 <div className="bloco-linha"><div className="bloco-v num">{money(cf)}</div></div>
                 <div className={`bloco-s num ${bom == null ? "" : bom ? "pos" : "neg"}`} title={v.texto}>{!v.texto ? "" : v.bom == null ? `= ${corpo}` : `${v.texto.startsWith("+") ? "▲" : "▼"} ${corpo}`}</div>
                 {((t.taxasFinanceiras ?? 0) !== 0 || (t.cambioSaque ?? 0) !== 0) && <div className="bloco-s text-ink-3 num">+ taxas financeiras {money(t.taxasFinanceiras ?? 0)} · câmbio do saque {money(t.cambioSaque ?? 0)}{(t.provisaoSaquePct ?? 0) > 0 ? ` (provisionado: ${String(t.provisaoSaquePct.toFixed(2)).replace(".", ",")}% de cada venda aprovada; o saque só ajusta a diferença)` : ""} (também descontados do lucro)</div>}
+                {(t.investidoOutros ?? 0) > 0 && <div className="bloco-s text-ink-3 num">Investido em outros negócios (Gelatinas): {money(t.investidoOutros)} · fora do lucro das restaurações, sai do caixa</div>}
                 {sem.length > 0 && <div className="bloco-aviso"><a href="/parametros#fixos">preencher valor: {sem.join(", ")}</a></div>}
               </div>
             </section>

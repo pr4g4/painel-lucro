@@ -48,13 +48,13 @@ export async function vendasAgregadas(ini: Date, fim: Date): Promise<VendaAgrega
 /** Lançamentos desde `ini`, agregados por pedaço, fonte, tipo, moeda, conta e marcas. */
 export async function lancamentosAgregados(ini: Date, fim: Date): Promise<LancamentoAgregado[]> {
   const rec = fronteiraHora(fim).toISOString();
-  const q = `select fonte, tipo, moeda, historico, estimado, conta_id, ${pedacoSql("instante")} as instante,
+  const q = `select fonte, tipo, moeda, historico, estimado, conta_id, (fonte = 'meta' and descricao ~* 'gelatina') as outro, ${pedacoSql("instante")} as instante,
       count(*)::int as quantidade, sum(valor_brl)::float as valor_brl, sum(valor_original)::float as valor_original
     from lancamentos where instante >= $2::timestamptz
-    group by 1, 2, 3, 4, 5, 6, 7`;
+    group by 1, 2, 3, 4, 5, 6, 7, 8`;
   const rows = await executar((d) => d.execute(sql.raw(bind(q, [rec, ini.toISOString()]))), PRAZO_MS, "lançamentos agregados") as unknown as Record<string, unknown>[];
   return rows.map((r) => ({
-    fonte: String(r.fonte), tipo: String(r.tipo), moeda: String(r.moeda), historico: !!r.historico, estimado: !!r.estimado, contaId: (r.conta_id as string | null) ?? null,
+    fonte: String(r.fonte), tipo: String(r.tipo), moeda: String(r.moeda), historico: !!r.historico, estimado: !!r.estimado, contaId: (r.conta_id as string | null) ?? null, outroNegocio: !!r.outro,
     instante: data(r.instante)!, quantidade: Number(r.quantidade), valorBrl: Number(r.valor_brl), valorOriginal: Number(r.valor_original),
   }));
 }

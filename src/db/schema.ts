@@ -224,6 +224,13 @@ export const resumos = pgTable("resumos", {
   dados: jsonb("dados").notNull(),
 });
 
+/** Configuração sensível (pedido 18): URL do webhook do ZapData (com token) e telefones. Nunca vai para a tela, para log nem para o resumo. */
+export const configSegura = pgTable("config_segura", {
+  chave: text("chave").primaryKey(),
+  valor: text("valor").notNull(),
+  atualizadoEm: timestamp("atualizado_em", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** Contatos NOVOS do dia por número de WhatsApp, vindos do ZapData por webhook (preparado, desativado até existir ZAPDATA_WEBHOOK_SECRET). */
 export const contatosNovos = pgTable("contatos_novos", {
   id: serial("id").primaryKey(),

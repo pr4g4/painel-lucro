@@ -6,7 +6,7 @@ import { fmtDataHora } from "@/lib/formato";
 import { ROTULO_FONTE } from "@/coletores";
 import { resolverAviso } from "./acoes";
 import { listarAlertas } from "@/alertas/motor";
-import { provedorAtual } from "@/alertas/provedores";
+import { resolverProvedor } from "@/alertas/provedores";
 
 export const dynamic = "force-dynamic";
 const TZ = process.env.APP_TZ ?? "America/Sao_Paulo";
@@ -17,7 +17,7 @@ export default async function Avisos() {
   const [avisos, coletas] = await Promise.all([lembrar("avisos:lista", () => executar((d) => d.select().from(schema.avisos).orderBy(desc(schema.avisos.criadoEm)).limit(200), 6000, "avisos"), { ttlMs: 30_000, swr: true, rotulo: "avisos" }), ultimasColetas()]);
   const abertos = avisos.filter((a) => !a.resolvidoEm);
   const agora = Date.now();
-  const prov = provedorAtual();
+  const prov = await resolverProvedor();
   const alertas = await listarAlertas();
   return (
     <>

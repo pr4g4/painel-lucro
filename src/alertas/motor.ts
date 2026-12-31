@@ -8,7 +8,7 @@ import { db, schema, executar } from "@/db";
 import { alertaSaldo, numeroVigente } from "@/lib/calculo";
 import { carregarCreditos } from "@/coletores/creditos";
 import { ultimasColetas, avisosAbertos, carregarParametros } from "@/lib/dados";
-import { provedorAtual, type Provedor } from "./provedores";
+import { resolverProvedor, type Provedor } from "./provedores";
 
 export type Condicao = { chave: string; tipo: string; ativa: boolean; mensagem: string };
 
@@ -31,12 +31,37 @@ export async function condicoesAtuais(agora = new Date()): Promise<Condicao[]> {
   const cambio = coletas.get("cambio");
   const parado = !cambio || agora.getTime() - cambio.ultima.getTime() > 30 * 60_000;
   out.push({ chave: "agendador", tipo: "agendador_parado", ativa: parado, mensagem: parado ? `Agendador parado: última coleta ${cambio ? `há ${Math.round((agora.getTime() - cambio.ultima.getTime()) / 60_000)} min` : "nunca rodou"}` : "Agendador voltou a rodar" });
+  // pedido 18: fonte parada > 30 min, saldo fora da Zenith que não aguenta 2 dias de anúncio, número de WhatsApp perto do teto, venda sem câmbio
+  for (const f of ["meta", "openai", "kie"]) {
+    const c = coletas.get(f);
+    const min = c?.ultimaOk ? Math.round((agora.getTime() - c.ultimaOk.getTime()) / 60_000) : null;
+    const ativa = !!c && !c.naoConfigurada && (min == null || min > 30);
+    out.push({ chave: `parada:${f}`, tipo: "fonte_parada", ativa, mensagem: ativa ? `Fonte ${f} parada há ${min == null ? "muito tempo" : `${min} min`} sem coleta com sucesso` : `Fonte ${f} voltou a coletar` });
+  }
+  const semCambio = avisos.filter((a) => a.tipo === "sem_cambio");
+  out.push({ chave: "sem_cambio", tipo: "sem_cambio", ativa: semCambio.length > 0, mensagem: semCambio.length ? `Venda sem câmbio: ${semCambio[0].mensagem.slice(0, 140)}` : "Vendas sem câmbio resolvidas" });
+  try {
+    const { lerResumoPronto } = await import("@/lib/resumos");
+    const [hoje, sete] = await Promise.all([lerResumoPronto("hoje"), lerResumoPronto("7_dias")]);
+    const fora = hoje?.caixa?.fora; const adsDia = sete ? sete.totais.anunciosComImposto / 7 : 0;
+    const aguenta = fora && adsDia > 0 ? Math.max(0, fora.saldo) / adsDia : null;
+    const ativa = aguenta != null && aguenta < 2;
+    out.push({ chave: "saldo_fora_2dias", tipo: "saldo_fora", ativa, mensagem: ativa ? `Saldo fora da Zenith aguenta só ${aguenta!.toFixed(1).replace(".", ",")} dia(s) de anúncio (R$ ${Math.max(0, fora!.saldo).toFixed(0)} para R$ ${adsDia.toFixed(0)}/dia). Recarregue.` : "Saldo fora da Zenith voltou a aguentar 2 dias de anúncio" });
+    const at = hoje?.atendimentos; const perto = new Set<string>();
+    if (at && !at.indisponivel) for (const [n, v] of Object.entries(at.meta)) if (v >= at.aviso) perto.add(n);
+    const antigos = new Set((await executar((d) => d.select({ chave: schema.alertas.chave }).from(schema.alertas), 6000, "alertas atendimento").catch(() => [])).map((a) => a.chave).filter((c) => c.startsWith("atendimento:")));
+    for (const n of new Set([...perto, ...[...antigos].map((c) => c.slice(12))])) {
+      const v = at?.meta[n] ?? 0; const ativa = perto.has(n);
+      out.push({ chave: `atendimento:${n}`, tipo: "atendimento", ativa, mensagem: ativa ? `Número ${n} com ${v} de ${at!.teto} atendimentos hoje` : `Número ${n} voltou abaixo de ${at?.aviso ?? 45} atendimentos` });
+    }
+  } catch { /* resumo ainda não existe */ }
   return out;
 }
 
 export type ResultadoAlertas = { configurado: boolean; provedor: string; faltando: string[]; enviados: string[]; erros: string[]; tabelaAusente?: boolean };
 
-export async function processarAlertas(agora = new Date(), provedor: Provedor = provedorAtual(), condicoes?: Condicao[]): Promise<ResultadoAlertas> {
+export async function processarAlertas(agora = new Date(), provedorDado?: Provedor, condicoes?: Condicao[]): Promise<ResultadoAlertas> {
+  const provedor = provedorDado ?? await resolverProvedor();
   const res: ResultadoAlertas = { configurado: provedor.configurado(), provedor: provedor.nome, faltando: provedor.faltando(), enviados: [], erros: [] };
   let params: Awaited<ReturnType<typeof carregarParametros>> = []; try { params = await carregarParametros(); } catch { params = []; }
   const repeticaoMs = numeroVigente(params, "alerta_repeticao_h", agora, 3) * 3_600_000;

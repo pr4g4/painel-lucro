@@ -298,3 +298,13 @@ Supabase cortou o projeto antigo por saída de rede (23 GB). Mudança para o pro
 
 - **Pendentes**: a faixa plausível agora vale também para MXN (R$ 0,10 a 0,60 por MX$). Vendas com taxa absurda (ex.: 1322) são recalculadas na próxima coleta pela taxa certa do dia; o BRL estimado de um CSV só vale se a taxa implícita for plausível.
 - **/api/saude** ganhou: `vendasZenithPorMesStatus` (vendas por mês e status), `anunciosPorDiaContaGranularidade_13a18nov`, `anunciosPorCampanha_14a17nov` e `diasComHoraEDia` (qualquer dia em que a Meta tem linhas por hora e por dia ao mesmo tempo, com a soma de cada uma).
+
+## Pedido 18 — resumo no WhatsApp, faixa mês a mês, meta do dia, Gelatinas (parte 1)
+
+**Resumo e alertas no WhatsApp (substitui o CallMeBot).** Em /parametros → "WhatsApp" (só o Erick vê e edita): cole a URL do webhook do fluxo "PAINEL - Resumo diário (webhook)" (fica guardada no banco, mascarada, nunca em log nem na tela), confira os telefones (começa com 5547991498006) e use "Enviar teste agora". O painel faz POST JSON com `telefone`, `phone` e `mensagem` para cada número. Envios: resumo às 22h (o dia: lucro, vendas e conversão, anúncio e custo por venda contra o empate, lucro do mês e média por dia, caixa livre e dias de anúncio que aguenta, um aviso) e às 9h (fechamento de ontem). Alertas (respeitam `alerta_repeticao_h`): fonte parada há mais de 30 min, saldo fora da Zenith que não aguenta 2 dias de anúncio, número de WhatsApp chegando a 45 de 55, venda sem câmbio. Tudo calculado na coleta, lendo só os resumos prontos.
+
+**Inicial.** Seções compactas e recolhíveis: *Mês a mês* (lucro de cada mês desde o marco zero, as duas quinzenas do mês atual, média por dia dos últimos 7 e 15 dias completos) e *Meta do dia* (no período Hoje: faltam N vendas para pagar o anúncio de hoje + fixos do dia, pelo líquido médio por venda dos últimos 7 dias, com barra). **Gelatinas:** campanhas com "gelatina" no nome saem do lucro das restaurações e aparecem numa linha "Investido em outros negócios (Gelatinas)"; continuam saindo do caixa.
+
+**Limpeza.** /api/saude: saíram os diagnósticos de anúncios; ficam vendas por mês e pendentes por moeda; entrou `vendasAprovadasPorDiaNov` (dia, quantidade, bruto).
+
+**Parte 2 (próxima entrega):** B3 para onde vai cada venda, B4 retirada dos sócios por sócio, B5 campanhas e números (7 dias), B6 pendentes.

@@ -84,7 +84,7 @@ export async function carregarLancamentos(janela: Periodo): Promise<LancamentoCa
     .leftJoin(schema.campanhas, and(eq(schema.campanhas.contaId, schema.lancamentos.contaId), eq(schema.campanhas.campanhaId, schema.lancamentos.campanhaId)))
     .leftJoin(schema.frentes, eq(schema.frentes.id, schema.campanhas.frenteId))
     .where(and(gte(schema.lancamentos.instante, janela.inicio), lt(schema.lancamentos.instante, janela.fim))), 10000, "lançamentos");
-  return rows.map((r) => ({ ...r, valorBrl: n(r.valorBrl), valorOriginal: n(r.valorOriginal) }));
+  return rows.map((r) => ({ ...r, valorBrl: n(r.valorBrl), valorOriginal: n(r.valorOriginal), outroNegocio: r.fonte === "meta" && /gelatina/i.test(r.descricao ?? "") }));
 }
 
 /** Custos fixos recorrentes (tabela pequena; o motor filtra os ativos). */

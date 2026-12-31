@@ -16,6 +16,7 @@ import { funilDoPeriodo, propsSeletor, type Funil } from "@/lib/contexto";
 import { carregarCreditos, type Creditos } from "@/coletores/creditos";
 import { parametroVigente } from "@/lib/calculo";
 import { carregarCaixa, lerRegistrosCaixa, type Caixa } from "@/lib/caixa";
+import { faixaMeses, metaDoDia, type FaixaMeses, type MetaDia } from "@/lib/faixa";
 import { financeirosDe } from "@/lib/calculo/financeiros";
 import { carregarAtendimentos, blocoAtendimentos, type Atendimentos, type HistoricoAtendimentos } from "@/lib/atendimentos";
 
@@ -32,6 +33,8 @@ export type ResumoInicial = {
   periodo: { inicio: string; fim: string }; anterior: { inicio: string; fim: string };
   totais: Totais; totaisAnterior: Totais; temBaseAnterior: boolean; avisosCalculo: string[];
   funil: Funil; funilAnterior: Funil;
+  faixa?: FaixaMeses | null; // mês a mês, quinzenas e médias (pedido 18, B1): calculado na coleta, igual em todos os períodos
+  metaDia?: MetaDia | null; // só no período Hoje (B2)
   caixa?: Caixa | null; // caixa de agora (Zenith disponível/retido, fora da Zenith), independe do período
   custosFixosSemValor?: string[]; // itens da lista de custos fixos ainda com valor 0 ("preencher valor")
   atendimentos?: Atendimentos | null; // atendimentos por número no período escolhido (hoje/ontem: total do dia; vários dias: média por dia), Meta e ZapData quando existir
@@ -46,7 +49,7 @@ export type ResumoInicial = {
   kieUso7dUsd: number; // uso da kie.ai nos últimos 7 dias: zero = selo escondido na inicial
   problemas: string[];
 };
-export type Extras = { coletas: Map<string, EstadoColeta>; avisosTipos: string[]; creditos: Creditos | null; atendHist?: HistoricoAtendimentos | null; caixa?: Caixa | null };
+export type Extras = { coletas: Map<string, EstadoColeta>; avisosTipos: string[]; creditos: Creditos | null; atendHist?: HistoricoAtendimentos | null; caixa?: Caixa | null; faixa?: FaixaMeses | null };
 
 /** Monta o resumo de um estado de período a partir da entrada (pura: nada de banco). */
 export function montarResumo(entrada: Entrada, estado: EstadoPeriodo, extras: Extras, problemas: string[], calculadoEm = new Date()): ResumoInicial {
@@ -58,6 +61,8 @@ export function montarResumo(entrada: Entrada, estado: EstadoPeriodo, extras: Ex
   const temBaseAnterior = anterior.totais.numVendas > 0 || anterior.totais.custosTotais > 0 || anterior.totais.pendentesQtd > 0 || temDados(entrada, estado.anterior, op.incluirHistorico);
   const acum = lucroAcumulado({ ...entrada, opcoes: { ...entrada.opcoes, ...op } }, estado.periodo, estado.tz);
   const acumAnt = lucroAcumulado({ ...entrada, opcoes: { ...entrada.opcoes, ...op } }, estado.anterior, estado.tz);
+  const ref7 = estado.atalho === "hoje" ? calc(resolverAtalho("7_dias", estado.agora, estado.marcoZero, estado.tz).periodo).totais : null;
+  const metaDia7 = ref7 ? (ref7.numVendas > 0 ? ref7 : atual.totais) : null;
   const coletas: Record<string, ColetaS> = {};
   for (const [f, c] of extras.coletas) coletas[f] = { ultimaOk: c.ultimaOk?.toISOString() ?? null, ultima: c.ultima.toISOString(), erro: c.erro, falhasSeguidas: c.falhasSeguidas, naoConfigurada: c.naoConfigurada };
   const cr = extras.creditos;
@@ -68,6 +73,8 @@ export function montarResumo(entrada: Entrada, estado: EstadoPeriodo, extras: Ex
     funil: funilDoPeriodo(entrada, estado.periodo, op.incluirHistorico), funilAnterior: funilDoPeriodo(entrada, estado.anterior, op.incluirHistorico),
     acum: { gran: acum.gran, pontos: acum.pontos.map((p) => ({ rotulo: p.rotulo, valor: p.valor, acumulado: p.acumulado })) },
     caixa: extras.caixa ?? null,
+    faixa: extras.faixa ?? null,
+    metaDia: metaDia7 ? metaDoDia(atual.totais, metaDia7) : null,
     custosFixosSemValor: (entrada.custosFixos ?? []).filter((c) => c.ativo && !(c.valor > 0)).map((c) => c.nome),
     atendimentos: extras.atendHist ? blocoAtendimentos(extras.atendHist, estado.periodo, estado.agora) : null,
     vendasPorMoeda: vendasPorMoeda(entrada, estado.periodo, op.incluirHistorico),
@@ -119,6 +126,7 @@ export async function recalcularResumos(agora = new Date()): Promise<{ gravados:
   const marcoTudo = resolverAtalho("marco_zero", agora, new Date(MARCO_PADRAO), TZ).periodo;
   const entrada = await entradaDireta({ inicio: new Date(Math.min(marcoTudo.inicio.getTime(), periodoAnterior(marcoTudo, TZ).inicio.getTime())), fim: agora });
   const { extras, problemas } = await lerExtras(true, entrada);
+  try { extras.faixa = faixaMeses(entrada, agora, TZ); } catch (e) { console.warn("[faixa]", e instanceof Error ? e.message : e); }
   const linhas: { chave: string; calculadoEm: Date; dados: unknown }[] = [];
   for (const atalho of ATALHOS_PRONTOS) {
     const estado = lerPeriodo({ p: atalho }, entrada.opcoes.marcoZero, agora);

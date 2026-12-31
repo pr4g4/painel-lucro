@@ -85,5 +85,8 @@ export async function coletarTudo(): Promise<ResultadoColeta[]> {
   // resumos prontos da inicial (pedido 4): o cálculo acontece aqui, uma vez por coleta; as telas só leem a linha
   try { const { invalidarDados } = await import("@/lib/cache"); invalidarDados(); const { recalcularResumos } = await import("@/lib/resumos"); const r = await recalcularResumos(); out.push({ fonte: "resumos", ok: true, registros: r.gravados, detalhe: { duracaoMs: r.ms } }); }
   catch (e) { out.push({ fonte: "resumos", ok: false, registros: 0, erro: e instanceof Error ? e.message : String(e) }); }
+  // resumo diário no WhatsApp (pedido 18): 22h e 9h de Brasília, só com os resumos prontos acima
+  try { const { enviarResumosDiarios } = await import("@/alertas/resumo-diario"); const env = await enviarResumosDiarios(); if (env.length) out.push({ fonte: "resumo_whatsapp", ok: true, registros: env.length }); }
+  catch (e) { out.push({ fonte: "resumo_whatsapp", ok: false, registros: 0, erro: e instanceof Error ? e.message.slice(0, 200) : "falha ao enviar" }); }
   return out;
 }

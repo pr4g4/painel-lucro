@@ -13,6 +13,8 @@ import { FormCreditoOpenAI } from "@/components/creditos-form";
 import { eq, desc } from "drizzle-orm";
 import { salvarCustoFixo, excluirCustoFixo, registrarCaixa, importarHistoricoCaixa, excluirRegistroCaixa } from "./acoes-fixos-caixa";
 import { carregarCustosFixos } from "@/lib/dados";
+import { lerConfig, lerFones, mascararUrl, CHAVE_WEBHOOK, CHAVE_FONES } from "@/lib/config-segura";
+import { salvarWebhookWhatsapp, removerWebhookWhatsapp, salvarTelefonesWhatsapp, enviarTesteWhatsapp } from "./acoes-whatsapp";
 const FREQ: [string, string][] = [["unica", "única"], ["diaria", "diária"], ["semanal", "semanal"], ["mensal", "mensal"], ["trimestral", "trimestral"], ["semestral", "semestral"], ["anual", "anual"]];
 
 export const dynamic = "force-dynamic";
@@ -26,6 +28,7 @@ export default async function Parametros({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const s = await exigirSessao();
   const edita = s.papel === "edita";
+  const urlWhats = edita ? await lerConfig(CHAVE_WEBHOOK) : null; const fonesWhats = edita ? lerFones(await lerConfig(CHAVE_FONES)) : [];
   const [manuais, cats] = await Promise.all([carregarManuaisCache(), carregarCategoriasCache()]);
   // tabelas novas (migração 0009): se ainda não existirem, a tela abre sem essas seções
   const fixos = await carregarCustosFixos().catch(() => []);
@@ -135,6 +138,25 @@ export default async function Parametros({ searchParams }: { searchParams: Promi
           </tbody>
         </table>
       </div>
+      {edita && (
+        <details id="whatsapp" className="card p-3 text-sm">
+          <summary className="cursor-pointer font-semibold">WhatsApp: resumo diário e alertas <span className="text-xs text-ink-3 font-normal">fluxo “PAINEL - Resumo diário (webhook)” do ZapData; substitui o CallMeBot</span></summary>
+          <div className="grid gap-2 md:grid-cols-2 mt-2">
+            <div className="grid gap-2">
+              <FormGravar acao={salvarWebhookWhatsapp} className="grid gap-2" botao="Salvar URL">
+                <label>URL do webhook (com token)<input name="url" type="password" autoComplete="off" placeholder={urlWhats ? "já salva — cole outra para trocar" : "https://…"} className="w-full" /></label>
+                <div className="text-xs text-ink-3">{urlWhats ? <>Salva: <span className="num">{mascararUrl(urlWhats)}</span></> : "Ainda não salva."} A URL nunca aparece de novo na tela nem nos logs.</div>
+              </FormGravar>
+              {urlWhats && <form action={removerWebhookWhatsapp}><button className="btn btn-mini">Remover URL</button></form>}
+            </div>
+            <FormGravar acao={salvarTelefonesWhatsapp} className="grid gap-2" botao="Salvar telefones">
+              <label>Telefones (55 + DDD + número, um por linha)<textarea name="fones" rows={3} defaultValue={fonesWhats.length ? fonesWhats.join("\n") : "5547991498006"} className="w-full" /></label>
+            </FormGravar>
+            <FormGravar acao={enviarTesteWhatsapp} className="grid gap-2" botao="Enviar teste agora" botaoPendente="Enviando…"><span className="text-xs text-ink-3">Manda uma mensagem de teste para todos os telefones acima.</span></FormGravar>
+            <div className="text-xs text-ink-3">Envios: resumo às 22h (o dia) e às 9h (fechamento de ontem), horário de Brasília. Alertas: fonte parada há mais de 30 min, saldo fora da Zenith que não aguenta 2 dias de anúncio, número de WhatsApp chegando a 45 de 55, venda sem câmbio. Repetição: parâmetro alerta_repeticao_h.</div>
+          </div>
+        </details>
+      )}
       <h2 id="caixa" className="font-semibold mt-2">Caixa <span className="text-xs text-ink-3 font-normal">o que está livre e o que está preso; a inicial parte do último saldo conferido na Zenith</span></h2>
       {edita ? (
         <div className="grid gap-2 md:grid-cols-2">

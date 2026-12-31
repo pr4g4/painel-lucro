@@ -61,7 +61,10 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
   const pendentesValor = soma(pendentes.map((v) => v.liquidoBrl));
 
   // ---------- Meta ----------
-  const meta = e.lancamentos.filter((l) => l.fonte === "meta" && conta(l.historico) && dentro(l.instante, p));
+  // Gelatinas (pedido 18): campanha de outro negócio, pago com o giro das restaurações; sai do lucro e aparece à parte
+  const metaTodos = e.lancamentos.filter((l) => l.fonte === "meta" && conta(l.historico) && dentro(l.instante, p));
+  const meta = metaTodos.filter((l) => !l.outroNegocio);
+  const investidoOutros = soma(metaTodos.filter((l) => l.outroNegocio).map((l) => l.valorBrl * fatorImpostoMeta(numeroVigente(params, "imposto_meta_pct", l.instante))));
   const metaExibido = soma(meta.map((l) => l.valorBrl));
   const metaComImposto = soma(meta.map((l) => l.valorBrl * fatorImpostoMeta(numeroVigente(params, "imposto_meta_pct", l.instante))));
   const metaImposto = metaComImposto - metaExibido;
@@ -179,6 +182,7 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
       L("tiktok_com_imposto", "TikTok com imposto (soma das duas acima)", -tiktokComImposto, 2, { informativo: true, filhos: filhos(tiktokPorFrente, "tiktok_frente") }),
     ] : []),
     L("zapdata", "(−) ZapData diluído", -zapdata, 1),
+    L("investido_outros", "Investido em outros negócios (Gelatinas) — fora do lucro, sai do caixa", -investidoOutros, 1, { informativo: true }),
     L("custos_fixos", "(−) Custos fixos", -custosFixos, 1, { filhos: [...fixos].sort((a, b) => b.brl - a.brl).map((f) => L(`custos_fixos:${f.nome}`, f.semValor ? `${f.nome} (preencher valor)` : f.nome, -f.brl, 2)) }),
     L("taxas_financeiras", "(−) Taxas financeiras (antecipação)", -taxasFinanceiras, 1),
     L("cambio_saque", "(−) Câmbio no saque (provisionado por venda + ajuste do saque)", -cambioSaque, 1),
@@ -200,7 +204,7 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
     linhas,
     totais: {
       receitaBrutaMxn, receitaBrutaBrl, taxaZenithPct, taxaZenithFixa, cambioZenith, reembolsos, receitaLiquida,
-      metaExibido, metaImposto, metaComImposto, tiktokExibido, tiktokImposto, tiktokComImposto, anunciosComImposto, zapdata, custosFixos, taxasFinanceiras, cambioSaque, cambioSaqueProvisionado, cambioSaqueAjuste, provisaoSaquePct, recebidoPix, ia: iaTotal, iaKie, iaOpenai, iaManual, operacao, entradasManuais,
+      metaExibido, metaImposto, metaComImposto, tiktokExibido, tiktokImposto, tiktokComImposto, anunciosComImposto, zapdata, investidoOutros, custosFixos, taxasFinanceiras, cambioSaque, cambioSaqueProvisionado, cambioSaqueAjuste, provisaoSaquePct, recebidoPix, ia: iaTotal, iaKie, iaOpenai, iaManual, operacao, entradasManuais,
       custosTotais, lucroBruto, impostoLucro, lucroLiquido, porSocio: lucroLiquido / 2,
       reservaRetida, pendentesQtd: qtd(pendentes), pendentesValor, numVendas, numReembolsos: qtd(reembolsadasNoPeriodo),
     },

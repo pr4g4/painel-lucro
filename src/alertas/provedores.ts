@@ -36,3 +36,29 @@ export const zapData: Provedor = {
 export function provedorAtual(): Provedor {
   return (process.env.WHATSAPP_PROVEDOR ?? "callmebot").toLowerCase() === "zapdata" ? zapData : callMeBot;
 }
+
+/** Fluxo "PAINEL - Resumo diário (webhook)" do ZapData (pedido 18): POST JSON { telefone, phone, mensagem } para CADA telefone. A URL tem token e nunca aparece em erro/log. */
+export function zapDataFluxo(url: string, fones: string[]): Provedor {
+  return {
+    nome: "ZapData (fluxo webhook)",
+    faltando: () => [...(url ? [] : ["URL do webhook"]), ...(fones.length ? [] : ["telefones"])],
+    configurado() { return this.faltando().length === 0; },
+    async enviar(texto) {
+      const falhas: string[] = [];
+      for (const fone of fones) {
+        try {
+          const r = await fetch(url, { method: "POST", cache: "no-store", signal: AbortSignal.timeout(20_000), headers: { "content-type": "application/json" }, body: JSON.stringify({ telefone: fone, phone: fone, mensagem: texto }) });
+          if (!r.ok) falhas.push(`${fone.slice(-4)}: HTTP ${r.status}`);
+        } catch (e) { falhas.push(`${fone.slice(-4)}: ${e instanceof Error && e.name === "TimeoutError" ? "tempo esgotado" : "falha de rede"}`); }
+      }
+      if (falhas.length) throw new Error(`ZapData webhook: ${falhas.join("; ")}`);
+    },
+  };
+}
+
+/** Provedor em uso: o fluxo do ZapData salvo em /parametros substitui o CallMeBot; sem ele, vale o provedor por variável de ambiente. */
+export async function resolverProvedor(): Promise<Provedor> {
+  const { lerConfig, lerFones, CHAVE_WEBHOOK, CHAVE_FONES } = await import("@/lib/config-segura");
+  const [url, fones] = await Promise.all([lerConfig(CHAVE_WEBHOOK), lerConfig(CHAVE_FONES)]);
+  return url ? zapDataFluxo(url, lerFones(fones)) : provedorAtual();
+}
