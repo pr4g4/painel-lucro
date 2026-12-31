@@ -174,12 +174,13 @@ export async function corrigirMoedasVendas(): Promise<{ corrigidas: string[]; ag
 /**
  * Pedido 13 (21/12): eventos de aprovação que foram absorvidos por outra venda só por terem o mesmo valor em até 10 min são
  * revistos pelas regras novas (classe de pagamento diferente, janela estrita sem pagador conhecido). Os que não valem mais viram venda própria.
- * Roda a cada coleta, só nos últimos 5 dias; idempotente (o evento revisado perde a marca "[mesmo valor/moeda…").
+ * Roda a cada coleta, nos últimos 5 dias, e uma vez por hora nos últimos 120 (até 100 por vez, o resto na próxima coleta; pedido 16: as mesclas de dezembro/novembro eram anteriores à regra estrita); idempotente (o evento revisado perde a marca "[mesmo valor/moeda…").
  */
 export async function recuperarMesclasSuspeitas(): Promise<string[]> {
   const { mesclaPlausivel } = await import("./zenith");
+  const dias = new Date().getUTCMinutes() < 10 ? 120 : 5; // varredura longa só 1 vez por hora (a coleta roda de 10 em 10 min); as demais, só os últimos 5 dias
   const eventos = await executar((d) => d.select().from(schema.zenithEventos)
-    .where(and(eq(schema.zenithEventos.assinaturaOk, true), like(schema.zenithEventos.resultado, "%[mesmo valor/moeda%"), sql`${schema.zenithEventos.recebidoEm} >= now() - interval '5 days'`))
+    .where(and(eq(schema.zenithEventos.assinaturaOk, true), like(schema.zenithEventos.resultado, "%[mesmo valor/moeda%"), sql`${schema.zenithEventos.recebidoEm} >= now() - make_interval(days => ${dias})`))
     .orderBy(schema.zenithEventos.recebidoEm).limit(100), 10000, "mesclas suspeitas");
   const feitos: string[] = [];
   for (const e of eventos) {
@@ -202,4 +203,29 @@ export async function recuperarMesclasSuspeitas(): Promise<string[]> {
   }
   if (feitos.length) await abrirAviso("mesclas_recuperadas", "zenith", `${feitos.length} venda(s) da Zenith que tinham sido tomadas como duplicadas foram recriadas (regras de dedup mais estritas): ${feitos.slice(0, 5).join(" · ")}`);
   return feitos;
+}
+
+/**
+ * Pedido 16: vendas em moeda estrangeira (ARS, COP, INR…) gravadas com taxa para BRL fora da faixa plausível inflavam receita e pendentes.
+ * Apaga as taxas absurdas da tabela `cambio` (a coleta busca de novo) e refaz os valores em R$ das vendas pela taxa certa
+ * (todos os campos em R$ são proporcionais à taxa, então basta reescalar). Sem taxa plausível, a venda fica como está e abre aviso.
+ */
+export async function corrigirCambioForaDaFaixa(): Promise<{ corrigidas: number; semTaxa: string[] }> {
+  const { FAIXA_BRL_POR_UNIDADE, taxaPlausivel, taxaMoedaAte } = await import("./zenith");
+  for (const [m, [lo, hi]] of Object.entries(FAIXA_BRL_POR_UNIDADE)) {
+    if (m === "USD" || m === "EUR") continue; // USD/EUR têm coleta própria
+    await executar((d) => d.execute(sql`delete from cambio where par = ${m + "BRL"} and (taxa::numeric < ${lo} or taxa::numeric > ${hi})`), 8000, "câmbio fora da faixa");
+  }
+  const rows = await executar((d) => d.execute(sql`select id, moeda, taxa_cambio::float as taxa, coalesce(aprovada_em, criada_em) as ref from vendas where fonte = 'zenith' and moeda not in ('MXN','BRL') and coalesce(aprovada_em, criada_em) >= now() - interval '90 days'`), 10000, "vendas em moeda estrangeira") as unknown as { id: number; moeda: string; taxa: number; ref: Date }[];
+  let corrigidas = 0; const semTaxa = new Set<string>();
+  for (const r of rows) {
+    if (taxaPlausivel(r.moeda, r.taxa) != null) continue;
+    const nova = await taxaMoedaAte(r.moeda, new Date(r.ref));
+    if (nova == null) { semTaxa.add(r.moeda); continue; }
+    const k = nova / r.taxa;
+    await executar((d) => d.execute(sql`update vendas set taxa_cambio = ${nova}, bruto_brl = bruto_brl * ${k}, taxa_pct_brl = taxa_pct_brl * ${k}, taxa_fixa_brl = taxa_fixa_brl * ${k}, cambio_pct_brl = cambio_pct_brl * ${k}, liquido_brl = liquido_brl * ${k}, reserva_brl = reserva_brl * ${k}, observacao = ${`taxa ${r.moeda}→BRL corrigida (era ${r.taxa}, fora da faixa) em ${new Date().toISOString()}`}, coletado_em = now() where id = ${r.id}`), 8000, "corrigir taxa da venda");
+    corrigidas++;
+  }
+  if (semTaxa.size) await abrirAviso("sem_cambio", "zenith", `Vendas em ${[...semTaxa].join(", ")} com taxa de câmbio absurda e sem taxa plausível para corrigir: a coleta de câmbio tenta de novo em 10 min.`);
+  return { corrigidas, semTaxa: [...semTaxa] };
 }

@@ -43,9 +43,24 @@ export async function POST(req: NextRequest) {
   const payload = corpoBruto.length > 0 && Object.keys(ev).length ? ev : { corpoBruto };
 
   // 1) grava o evento bruto; se já existe, é reenvio → 200 sem reprocessar
-  const inserido = await executar((d) => d.insert(schema.zenithEventos)
-    .values({ eventoId, tipo: String(ev.type ?? h.eventType ?? "desconhecido"), timestampZenith, assinaturaOk: true, payload: { ...payload, _assinatura: v.variante } })
-    .onConflictDoNothing().returning({ id: schema.zenithEventos.id }));
+  // Pedido 16: o evento NUNCA pode se perder. Prazo curto por tentativa (6 s) e até 3 tentativas com pausa dentro dos 30 s da função;
+  // se o banco continuar fora, responde 503 para a Zenith reenviar o mesmo evento (a gravação é idempotente por X-Zenith-Event-Id).
+  let inserido: { id: number }[] | null = null; let ultimoErro = "";
+  for (let i = 1; i <= 3 && inserido == null; i++) {
+    try {
+      inserido = await executar((d) => d.insert(schema.zenithEventos)
+        .values({ eventoId, tipo: String(ev.type ?? h.eventType ?? "desconhecido"), timestampZenith, assinaturaOk: true, payload: { ...payload, _assinatura: v.variante } })
+        .onConflictDoNothing().returning({ id: schema.zenithEventos.id }), 6000, "webhook: gravar evento");
+    } catch (e) {
+      ultimoErro = e instanceof Error ? e.message : String(e);
+      console.warn(`[webhook] gravar evento ${eventoId} falhou (tentativa ${i}/3): ${ultimoErro}`);
+      if (i < 3) await new Promise((r) => setTimeout(r, 1500 * i));
+    }
+  }
+  if (inserido == null) {
+    await abrirAviso("coleta_falhou", "zenith", `Webhook da Zenith (evento ${eventoId}) NÃO foi gravado: ${ultimoErro}. A Zenith deve reenviar; se não reenviar, importe o CSV de Conciliação do dia.`).catch(() => {});
+    return NextResponse.json({ erro: "banco indisponível, reenvie", eventoId }, { status: 503, headers: { "Retry-After": "30" } });
+  }
   if (inserido.length === 0) return NextResponse.json({ ok: true, duplicado: true });
   const linhaId = inserido[0].id;
 

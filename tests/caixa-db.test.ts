@@ -106,5 +106,36 @@ describe.skipIf(!process.env.DATABASE_URL)("saldo fora da Zenith com gasto real 
     perto2(f.saldo, 2000 - f.gastoAds - f.custosFixos - f.recargasIa + 800, 1e-6);
     expect(f.nivel).toBe("ok");
   });
+  it("pedido 16: correção das taxas recalcula as vendas calculadas por parâmetro desde 01/12, preserva as de 30/11, move a pizza e é feita uma vez só", async () => {
+    const { semearTaxasZenith, corrigirTaxasZenithPedido16 } = await import("../src/coletores/basico");
+    await db.execute(sql`truncate vendas, lancamentos_manuais restart identity cascade`);
+    await db.execute(sql`delete from parametros where chave in ('taxas_zenith_2026_12_semeadas','taxas_zenith_pedido16') or chave like '%_spei' or chave like '%_oxxo' or chave like '%_cbu' or chave = 'zenith_reserva_dias'`);
+    await db.insert(schema.parametros).values({ chave: "zenith_reserva_dias", valor: "30", vigenciaInicio: new Date("2026-09-01T03:00:00Z"), observacao: "t" });
+    await semearTaxasZenith();
+    const ins = (id: string, quando: string, taxaPct: number, cambioPct: number, reserva: number) => db.execute(sql`insert into vendas (fonte, id_origem, status, criada_em, aprovada_em, moeda, bruto_original, taxa_cambio, bruto_brl, taxa_pct_brl, taxa_fixa_brl, cambio_pct_brl, liquido_brl, reserva_brl, historico, payload)
+      values ('zenith', ${id}, 'aprovada', ${quando}::timestamptz, ${quando}::timestamptz, 'MXN', 100, 0.3, 30, ${taxaPct}, 1.5, ${cambioPct}, ${30 - taxaPct - 1.5 - cambioPct}, ${reserva}, false, ${JSON.stringify({ data: { paymentMethod: "spei" } })}::jsonb)`);
+    await ins("novo-sem-cambio", "2026-12-15T15:00:00Z", 30 * 0.0599, 0, 1.5); // regra errada desde 10/12: 5,99% sem 2%
+    await ins("meio-dez", "2026-12-05T15:00:00Z", 30 * 0.0799, 30 * 0.02, 3); // 01 a 09/12 estava com a regra antiga
+    await ins("antiga", "2026-11-20T15:00:00Z", 30 * 0.0799, 30 * 0.02, 3); // até 30/11 não muda
+    const cat = await db.insert(schema.categorias).values({ nome: "outros-p16", linhaDre: "operacao" }).onConflictDoNothing().returning();
+    void cat;
+    await db.execute(sql`insert into lancamentos_manuais (tipo, moeda, valor, descricao, frequencia, comeca_em, ativo) values ('saida', 'BRL', 10, 'Pizza dos sócios', 'unica', '2026-12-04T22:00:00Z', true)`);
+    const feito = await corrigirTaxasZenithPedido16();
+    expect(feito.join(" ")).toMatch(/2 venda/);
+    const lin = (await db.execute(sql`select id_origem, taxa_pct_brl::float as t, cambio_pct_brl::float as c, liquido_brl::float as l, reserva_brl::float as r from vendas`)) as unknown as { id_origem: string; t: number; c: number; l: number; r: number }[];
+    const por = Object.fromEntries(lin.map((x) => [x.id_origem, x]));
+    for (const k of ["novo-sem-cambio", "meio-dez"]) { perto2(por[k].t, 30 * 0.0599, 1e-6); perto2(por[k].c, 0.6, 1e-6); perto2(por[k].r, 1.5, 1e-6); perto2(por[k].l, 30 - 30 * 0.0599 - 1.5 - 0.6, 1e-6); }
+    perto2(por["antiga"].t, 30 * 0.0799, 1e-6); perto2(por["antiga"].r, 3, 1e-6);
+    expect(await corrigirTaxasZenithPedido16()).toEqual([]); // marca: não roda de novo
+    const { carregarParametros } = await import("../src/lib/dados");
+    const ps = await carregarParametros();
+    const { prazosDe } = await import("../src/lib/caixa");
+    expect(prazosDe(ps, new Date("2026-11-15T15:00:00Z")).reserva.spei).toBe(180); expect(prazosDe(ps, new Date("2026-12-20T15:00:00Z")).reserva.spei).toBe(30);
+    const { numeroClasse } = await import("../src/coletores/zenith");
+    expect(numeroClasse(ps, "cambio_zenith_pct", "spei", new Date("2026-12-02T15:00:00Z"))).toBe(2);
+    expect(numeroClasse(ps, "taxa_zenith_pct", "spei", new Date("2026-12-02T15:00:00Z"))).toBe(5.99);
+    expect(numeroClasse(ps, "taxa_zenith_pct", "spei", new Date("2026-11-20T15:00:00Z"))).toBe(7.99);
+    expect(numeroClasse(ps, "reserva_zenith_pct", "oxxo", new Date("2026-11-20T15:00:00Z"), 10)).toBe(10);
+  });
   const perto2 = (a: number, b: number, tol: number) => expect(Math.abs(a - b)).toBeLessThan(tol);
 });

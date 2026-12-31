@@ -55,7 +55,19 @@ const LATENCIA_SIMULADA = Number(process.env.SIMULAR_LATENCIA_DB_MS ?? 0) || 0; 
  * Roda uma consulta com prazo (padrão 15 s). Se estourar o prazo ou falhar por conexão morta, recicla o cliente e repete
  * UMA vez; se falhar de novo, lança erro (a página mostra "dado indisponível" em vez de ficar presa no esqueleto).
  */
+// Pedido 16: no máximo 4 consultas simultâneas por instância (o pool tem 6 conexões; o pooler do Supabase enfileira e derruba o excesso:
+// CONNECTION_DESTROYED/ETIMEDOUT quando a inicial abria várias consultas ao mesmo tempo). O resto espera aqui, sem contar no prazo da consulta.
+const LIMITE_SIMULTANEAS = 4;
+let emAndamento = 0; const fila: (() => void)[] = [];
+async function pegarVaga() { if (emAndamento < LIMITE_SIMULTANEAS) { emAndamento++; return; } await new Promise<void>((r) => fila.push(r)); }
+function soltarVaga() { const prox = fila.shift(); if (prox) prox(); else emAndamento--; }
+
 export async function executar<T>(fn: (db: Db) => Promise<T>, prazoMs = PRAZO_PADRAO_MS, rotulo = "consulta"): Promise<T> {
+  await pegarVaga();
+  try { return await executarSemFila(fn, prazoMs, rotulo); } finally { soltarVaga(); }
+}
+
+async function executarSemFila<T>(fn: (db: Db) => Promise<T>, prazoMs: number, rotulo: string): Promise<T> {
   for (let tentativa = 1; tentativa <= 2; tentativa++) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const t0 = Date.now();

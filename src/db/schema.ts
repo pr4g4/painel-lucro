@@ -122,7 +122,7 @@ export const vendas = pgTable("vendas", {
 ]);
 
 // ---------- lançamentos manuais (saída/entrada, única ou recorrente) ----------
-export const tipoManualEnum = pgEnum("tipo_manual", ["saida", "entrada", "aporte"]); // aporte = dinheiro dos sócios, fora do lucro
+export const tipoManualEnum = pgEnum("tipo_manual", ["saida", "entrada", "aporte", "retirada"]); // aporte = dinheiro dos sócios, fora do lucro; retirada = sócio tira dinheiro do caixa, fora do lucro (pedido 16)
 export const frequenciaEnum = pgEnum("frequencia", ["unica", "diaria", "semanal", "mensal", "trimestral", "semestral", "anual"]);
 
 export const linhaDreEnum = pgEnum("linha_dre", ["zapdata", "ia", "operacao"]);

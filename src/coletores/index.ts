@@ -79,6 +79,9 @@ export async function coletarTudo(): Promise<ResultadoColeta[]> {
   // vendas gravadas com moeda diferente da do evento (22/11): corrige uma vez; sem taxa, ficam fora da receita com aviso
   try { const { corrigirMoedasVendas } = await import("./zenith-aplicar"); const r = await corrigirMoedasVendas(); if (r.corrigidas.length || r.aguardandoCambio.length) out.push({ fonte: "moedas", ok: true, registros: r.corrigidas.length, detalhe: r }); }
   catch (e) { out.push({ fonte: "moedas", ok: false, registros: 0, erro: e instanceof Error ? e.message : String(e) }); }
+  // taxas de moedas estrangeiras absurdas (pedido 16): reescala as vendas e apaga a taxa ruim para a coleta buscar de novo
+  try { const { corrigirCambioForaDaFaixa } = await import("./zenith-aplicar"); const r = await corrigirCambioForaDaFaixa(); if (r.corrigidas || r.semTaxa.length) out.push({ fonte: "cambio_faixa", ok: true, registros: r.corrigidas, detalhe: r }); }
+  catch (e) { out.push({ fonte: "cambio_faixa", ok: false, registros: 0, erro: e instanceof Error ? e.message : String(e) }); }
   // resumos prontos da inicial (pedido 4): o cálculo acontece aqui, uma vez por coleta; as telas só leem a linha
   try { const { invalidarDados } = await import("@/lib/cache"); invalidarDados(); const { recalcularResumos } = await import("@/lib/resumos"); const r = await recalcularResumos(); out.push({ fonte: "resumos", ok: true, registros: r.gravados, detalhe: { duracaoMs: r.ms } }); }
   catch (e) { out.push({ fonte: "resumos", ok: false, registros: 0, erro: e instanceof Error ? e.message : String(e) }); }

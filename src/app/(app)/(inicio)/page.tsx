@@ -90,7 +90,18 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
             return (
               <div className="hero-sacavel num" title="lucro líquido do período − reserva da Zenith ainda retida (valor conferido na Zenith, convertido pelo câmbio de hoje)">
                 <span className="text-ink-3">Lucro sacável</span> <b className={sacavel < 0 ? "neg" : "pos"}>{money(sacavel)}</b>
-                <div className="text-ink-3 text-xs">{money(reservaBrl)} do lucro está preso na reserva da Zenith{ate ? <> até {ate}</> : null} (MX$ {Math.round(base?.reservaMxn ?? 0).toLocaleString("pt-BR")}).</div>
+                {(() => {
+                  const rp = r.caixa?.zenith.reservaPartes; const dm = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "—");
+                  const mx = (v: number) => `MX$ ${Math.round(v).toLocaleString("pt-BR")}`;
+                  if (!rp) return <div className="text-ink-3 text-xs">{money(reservaBrl)} do lucro está preso na reserva da Zenith{ate ? <> até {ate}</> : null} ({mx(base?.reservaMxn ?? 0)}).</div>;
+                  return (
+                    <div className="text-ink-3 text-xs">
+                      {money(reservaBrl)} preso na reserva da Zenith ({mx(base?.reservaMxn ?? 0)}), em duas partes:
+                      <div>• <b>antiga</b> (10%, vendas até 30/11): {money(rp.antiga.mxn * tx!)} ({mx(rp.antiga.mxn)}), volta de {dm(rp.antiga.de)} a {dm(rp.antiga.ate)}</div>
+                      <div>• <b>nova</b> (5%, D+{rp.nova.dias}): {money(rp.nova.mxn * tx!)} ({mx(rp.nova.mxn)}), gira: libera todo dia a de {rp.nova.dias} dias antes</div>
+                    </div>
+                  );
+                })()}
               </div>
             );
           })()}

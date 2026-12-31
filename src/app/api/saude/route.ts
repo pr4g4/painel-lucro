@@ -11,6 +11,8 @@ export async function GET() {
     const idx = await db.execute(sql`select indexname from pg_indexes where indexname in ('vendas_zenith_aprovada','avisos_criado','avisos_abertos','caixa_registros_data')`) as unknown as { indexname: string }[];
     const col = await db.execute(sql`select 1 from information_schema.columns where table_name = 'vendas' and column_name = 'classe_pagto'`) as unknown as unknown[];
     const rls = await db.execute(sql`select count(*) filter (where not rowsecurity)::int as sem_rls from pg_tables where schemaname = 'public'`) as unknown as { sem_rls: number }[];
-    return NextResponse.json({ ok: true, regiao, pingMs, migracao0012: { coluna: col.length > 0, indices: idx.map((r) => r.indexname).sort(), completa: col.length > 0 && idx.length === 4 }, tabelasSemRls: rls[0]?.sem_rls ?? null });
+    // pedido 16: pendentes por moeda (qtd, bruto, taxa → BRL mín/máx/média, valor em R$) para achar conversão errada sem abrir o banco
+    const pend = await db.execute(sql`select moeda, count(*)::int as qtd, round(sum(bruto_original::numeric),2)::float as bruto, round(min(taxa_cambio::numeric),6)::float as taxa_min, round(max(taxa_cambio::numeric),6)::float as taxa_max, round(sum(liquido_brl::numeric),2)::float as liquido_brl from vendas where fonte = 'zenith' and status = 'pendente' and criada_em >= now() - interval '35 days' group by moeda order by 6 desc`) as unknown as unknown[];
+    return NextResponse.json({ ok: true, regiao, pingMs, pendentesPorMoeda: pend, migracao0012: { coluna: col.length > 0, indices: idx.map((r) => r.indexname).sort(), completa: col.length > 0 && idx.length === 4 }, tabelasSemRls: rls[0]?.sem_rls ?? null });
   } catch (e) { return NextResponse.json({ ok: false, regiao, erro: String(e) }, { status: 500 }); }
 }

@@ -3,7 +3,7 @@
  * Idempotente: só insere o que não existe; nunca altera o que já está lá. Roda no início de cada ciclo de coleta,
  * então um deploy que cria parâmetro novo entra em vigor sozinho, sem ninguém abrir /api/seed.
  */
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { PARAMETROS_PADRAO } from "@/lib/calculo";
 
@@ -56,6 +56,47 @@ export async function semearTaxasZenith(): Promise<string[]> {
   return ["taxas da Zenith por classe (SPEI, OXXO, CBU)"];
 }
 
+/**
+ * Pedido 16 (30/12): extrato da Zenith mostra bruto × 0,8701 − 5 por venda (5,99% + 2% + MX$ 5) em SPEI e OXXO, ou seja, o câmbio de 2% continua
+ * sendo cobrado por venda (é custo DIFERENTE da perda do saque, e os dois existem). A regra nova (5,99% + 2% + reserva 5% em D+30) vale desde 01/12 00:00;
+ * antes valem 7,99% + 2% + reserva 10% em D+180. Uma vez só (marca em parâmetro): move as vigências, põe o câmbio em 2% e recalcula as vendas.
+ * Vendas cujo líquido veio exato de CSV/evento da Zenith não são tocadas (só as calculadas pelos parâmetros).
+ */
+export async function corrigirTaxasZenithPedido16(): Promise<string[]> {
+  const [marca] = await db.select().from(schema.parametros).where(eq(schema.parametros.chave, "taxas_zenith_pedido16")).limit(1);
+  if (marca) return [];
+  const feito: string[] = [];
+  const nova = brt("2026-12-01T00:00"), antiga = brt("2026-12-10T00:00");
+  for (const c of ["spei", "oxxo"]) {
+    for (const chave of [`taxa_zenith_pct_${c}`, `cambio_zenith_pct_${c}`, `reserva_zenith_pct_${c}`]) {
+      await db.update(schema.parametros).set({ vigenciaInicio: nova, ...(chave.startsWith("cambio") ? { valor: "2", observacao: `Câmbio da Zenith por venda em ${c.toUpperCase()}: 2% do bruto (extrato da carteira: bruto × 0,8701 − 5 = 5,99% + 2% + MX$ 5). Diferente da perda do saque (cambio_saque_provisao_pct): os dois existem.` } : {}) })
+        .where(and(eq(schema.parametros.chave, chave), eq(schema.parametros.vigenciaInicio, antiga)));
+    }
+  }
+  // reserva: D+180 para vendas até 30/11, D+30 desde 01/12 (parâmetro genérico zenith_reserva_dias; o prazo é lido pela data da venda)
+  const [gen] = await db.select().from(schema.parametros).where(and(eq(schema.parametros.chave, "zenith_reserva_dias"), isNull(schema.parametros.vigenciaFim))).limit(1);
+  if (gen && gen.vigenciaInicio < nova) {
+    await db.update(schema.parametros).set({ valor: "180", vigenciaFim: nova, observacao: "Reserva antiga (10%): liberada em D+180 para vendas até 30/11/2026." }).where(eq(schema.parametros.id, gen.id));
+    await db.insert(schema.parametros).values({ chave: "zenith_reserva_dias", valor: "30", vigenciaInicio: nova, observacao: "Reserva nova (5%): liberada em D+30 para vendas desde 01/12/2026." });
+    feito.push("reserva: D+180 até 30/11 e D+30 desde 01/12");
+  }
+  const rec = await db.execute(sql`update vendas set taxa_pct_brl = bruto_brl * 0.0599, taxa_fixa_brl = 5 * taxa_cambio, cambio_pct_brl = bruto_brl * 0.02,
+      liquido_brl = bruto_brl - bruto_brl * 0.0599 - 5 * taxa_cambio - bruto_brl * 0.02, reserva_brl = bruto_brl * 0.05,
+      observacao = coalesce(observacao || ' · ', '') || 'taxas recalculadas (5,99% + 2% + MX$ 5, reserva 5%) em 30/12 — pedido 16', coletado_em = now()
+    where fonte = 'zenith' and moeda = 'MXN' and classe_pagto in ('spei','oxxo') and aprovada_em >= ${nova.toISOString()}::timestamptz and status not in ('pendente','cancelada')
+      and coalesce(payload->>'deducoes','parametros') = 'parametros'
+      and ((abs(taxa_pct_brl - bruto_brl * 0.0599) < 0.01 and abs(cambio_pct_brl) < 0.001) or (abs(taxa_pct_brl - bruto_brl * 0.0799) < 0.01 and abs(cambio_pct_brl - bruto_brl * 0.02) < 0.01))
+      and abs(liquido_brl - (bruto_brl - taxa_pct_brl - taxa_fixa_brl - cambio_pct_brl)) < 0.01`);
+  feito.push(`${(rec as unknown as { count?: number }).count ?? "?"} venda(s) recalculada(s) desde 01/12`);
+  // anúncios da Meta gravados por dia E por hora no mesmo dia/campanha: vale a hora (o dia inteiro seria somado de novo)
+  const dup = await db.execute(sql`delete from lancamentos d where d.fonte = 'meta' and d.granularidade = 'dia' and exists (
+      select 1 from lancamentos h where h.fonte = 'meta' and h.granularidade = 'hora' and split_part(h.chave_natural, '|', 2) = split_part(d.chave_natural, '|', 2)
+        and split_part(h.chave_natural, '|', 3) = split_part(d.chave_natural, '|', 3) and (h.instante at time zone 'America/Sao_Paulo')::date = (d.instante at time zone 'America/Sao_Paulo')::date)`);
+  feito.push(`${(dup as unknown as { count?: number }).count ?? "?"} lançamento(s) diário(s) da Meta duplicado(s) por hora removido(s)`);
+  await db.insert(schema.parametros).values({ chave: "taxas_zenith_pedido16", valor: "1", observacao: "Marca interna: correção de taxas/câmbio/reserva do pedido 16 já aplicada (não apagar).", vigenciaInicio: new Date("2026-09-01T03:00:00Z") });
+  return feito;
+}
+
 export async function garantirBasico(): Promise<string[]> {
   const feito: string[] = [];
   const inicio = new Date("2026-09-01T03:00:00Z");
@@ -81,6 +122,12 @@ export async function garantirBasico(): Promise<string[]> {
   // Custos fixos recorrentes (pedido 9): migra o ZapData (de lançamento manual para a lista) e cadastra os demais UMA vez (marca em parâmetro).
   try { feito.push(...await semearCustosFixos()); } catch (e) { console.warn("[basico] custos fixos:", e instanceof Error ? e.message : e); }
   try { feito.push(...await semearTaxasZenith()); } catch (e) { console.warn("[basico] taxas da Zenith:", e instanceof Error ? e.message : e); }
+  // a pizza de 04/12 vira "Retirada de sócio" (sai do caixa, fora do lucro); acha pela descrição e pelo dia. Idempotente; espera o valor do enum existir.
+  try {
+    const piz = await db.execute(sql`update lancamentos_manuais set tipo = 'retirada' where tipo::text <> 'retirada' and descricao ilike '%pizza%' and (comeca_em at time zone 'America/Sao_Paulo')::date = '2026-12-04'`);
+    const n = (piz as unknown as { count?: number }).count ?? 0; if (n) feito.push(`${n} lançamento(s) de pizza movido(s) para Retirada de sócio`);
+  } catch { /* enum 'retirada' ainda não existe: a próxima coleta tenta de novo */ }
+  try { feito.push(...await corrigirTaxasZenithPedido16()); } catch (e) { console.warn("[basico] correção pedido 16:", e instanceof Error ? e.message : e); }
   const ref = await db.insert(schema.lancamentos).values({ fonte: "openai", tipo: "saldo_ref", chaveNatural: "openai|saldo_ref|2026-10-05T02:48:00.000Z", instante: new Date("2026-10-05T02:48:00.000Z"), granularidade: "minuto", descricao: "OpenAI saldo conferido no painel de Billing: US$ 8.03", valorOriginal: "8.03", moeda: "USD", valorBrl: "0", taxaCambio: "0", historico: false, estimado: false, payload: { origem: "seed" } }).onConflictDoNothing().returning({ id: schema.lancamentos.id });
   if (ref.length) feito.push("referência OpenAI 8,03");
   return feito;

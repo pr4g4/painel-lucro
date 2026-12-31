@@ -59,7 +59,7 @@ export type Frequencia = "unica" | "diaria" | "semanal" | "mensal" | "trimestral
 
 export type ManualCalc = {
   id: number | string;
-  tipo: "saida" | "entrada" | "aporte"; // aporte: fora de todas as fórmulas
+  tipo: "saida" | "entrada" | "aporte" | "retirada"; // aporte e retirada de sócio: fora de todas as fórmulas do lucro (a retirada só sai do caixa)
   moeda: string;
   valor: number;
   categoria: string;

@@ -64,7 +64,7 @@ export default async function Parametros({ searchParams }: { searchParams: Promi
         <FormGravar acao={salvarManual} className="card p-3 grid grid-cols-2 md:grid-cols-4 gap-2 text-sm" botao={editar ? "Salvar alteração" : "Adicionar"} extra={editar ? <a href="/parametros#manuais" className="btn">cancelar</a> : undefined}>
           <input type="hidden" name="tz" value={TZ} />
           {editar && <input type="hidden" name="id" value={editar.id} />}
-          <label>Tipo<select name="tipo" defaultValue={editar?.tipo ?? "saida"} className="w-full"><option value="saida">Saída (custo)</option><option value="entrada">Entrada</option><option value="aporte">Aporte de sócio (fora do lucro)</option></select></label>
+          <label>Tipo<select name="tipo" defaultValue={editar?.tipo ?? "saida"} className="w-full"><option value="saida">Saída (custo)</option><option value="entrada">Entrada</option><option value="aporte">Aporte de sócio (fora do lucro)</option><option value="retirada">Retirada de sócio (sai do caixa, não entra no lucro)</option></select></label>
           <label>Moeda<select name="moeda" defaultValue={editar?.moeda ?? "BRL"} className="w-full"><option>BRL</option><option>MXN</option><option>USD</option></select></label>
           <label>Valor<input name="valor" inputMode="decimal" required defaultValue={editar ? Number(editar.valor) : ""} className="w-full" /></label>
           <label>Categoria<select name="categoriaId" defaultValue={editar?.categoriaId ?? ""} className="w-full"><option value="">—</option>{cats.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>
@@ -81,7 +81,7 @@ export default async function Parametros({ searchParams }: { searchParams: Promi
           <tbody>
             {manuais.map((m) => (
               <tr key={m.id} className={!m.ativo ? "text-ink-3" : ""}>
-                <td>{m.tipo === "entrada" ? <span className="text-pos">entrada</span> : m.tipo === "aporte" ? "aporte" : "saída"}</td><td>{m.descricao}</td><td>{m.categoria}</td>
+                <td>{m.tipo === "entrada" ? <span className="text-pos">entrada</span> : m.tipo === "aporte" ? "aporte" : m.tipo === "retirada" ? "retirada de sócio" : "saída"}</td><td>{m.descricao}</td><td>{m.categoria}</td>
                 <td>{FREQ.find(([v]) => v === m.frequencia)?.[1]}</td><td className="num">{fmtDataHora(m.comecaEm, TZ, "dd/MM/yy HH:mm")}</td><td>{m.ativo ? "ativo" : "pausado"}</td>
                 <td className="text-right num">{m.moeda} {fmtNum(m.valor)}</td>
                 {edita && <td className="whitespace-nowrap"><a className="btn btn-mini mr-1" href={`/parametros?editar=${m.id}#manuais`}>editar</a><form action={excluirManual} className="inline"><input type="hidden" name="id" value={m.id} /><button className="btn btn-mini">excluir</button></form></td>}

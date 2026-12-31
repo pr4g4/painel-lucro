@@ -45,13 +45,15 @@ export type Caixa = {
     base: { data: string; disponivelMxn: number; processandoMxn: number; aLiberarMxn: number | null; aLiberarAte: string | null; reservaMxn: number | null; reservaAte: string | null } | null;
     saquesDepois: number; antecipacoesDepois: { bruto: number; taxa: number }; // R$
     semConferencia: boolean;
+    /** Reserva presa em DUAS partes (pedido 16): a antiga (10%, D+180, vendas até 30/11) volta de uma vez perto do fim; a nova (5%, D+30) gira e libera todo dia. Valores = conferido repartido pelo modelo. */
+    reservaPartes?: { antiga: { mxn: number; de: string; ate: string }; nova: { mxn: number; dias: number } } | null;
     ajusteALiberar: { modeladoMxn: number; conferidoMxn: number } | null; // o modelo das vendas pendentes na data da conferência × o a liberar conferido
     diferencas: { tipo: "disponivel"; data: string; calculadoBrl: number; conferidoBrl: number }[];
     /** Entre as DUAS últimas conferências: o que a Zenith liberou de fato × o que o modelo calculou (MX$), com a taxa observada por dia. */
     liberacaoObservada: { de: string; ate: string; dias: number; observadoMxn: number; calculadoMxn: number; porDiaMxn: number; taxa: number | null; antecipacoes: boolean; observadoBrl?: number; calculadoBrl?: number; porDiaBrl?: number } | null;
   };
   /** Fora da Zenith = SALDO CORRENTE (pedido 11): último saldo informado (conta + cartão) − gasto desde então + PIX recebido dos saques. R$. */
-  fora: { data: string; conta: number; cartao: number; base: number; gastoAds: number; custosFixos: number; recargasIa: number; recebidoSaques: number; gastoTotal: number; saldo: number; limite: number; nivel: "ok" | "baixo" | "negativo" } | null;
+  fora: { data: string; conta: number; cartao: number; base: number; gastoAds: number; custosFixos: number; recargasIa: number; retiradasSocios?: number; recebidoSaques: number; gastoTotal: number; saldo: number; limite: number; nivel: "ok" | "baixo" | "negativo" } | null;
   livre: number; preso: number; total: number; // R$: livre = disponível Zenith + fora; preso = retido Zenith
   prazos: PrazosCaixa;
 };
@@ -74,7 +76,7 @@ export function prazosDe(params: Parametro[], quando: Date): PrazosCaixa {
 type Item = { dia: string; rel: string; valor: number; tipo: "net" | "reserva" };
 
 /** Cálculo puro (testável): linhas agregadas por dia/classe → caixa. */
-export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: ReembolsoCaixa[]; registros: RegistroCaixa[]; prazos: PrazosCaixa; agora: Date; taxaMxn: number | null; taxaMxnEm: (d: Date) => number | null; gastos?: { ads: number; fixos: number; recargas: number }; limiteCartao?: number }): Caixa {
+export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: ReembolsoCaixa[]; registros: RegistroCaixa[]; prazos: PrazosCaixa; agora: Date; taxaMxn: number | null; taxaMxnEm: (d: Date) => number | null; gastos?: { ads: number; fixos: number; recargas: number; retiradas?: number }; reservaDiasEm?: (dia: string, metodo: ClasseVenda) => number; limiteCartao?: number }): Caixa {
   const hoje = diaBrt(e.agora); const { prazos } = e;
   const tx = e.taxaMxn ?? 0;
   const taxaDoDia = (dia: string) => e.taxaMxnEm(new Date(`${dia}T15:00:00Z`)) ?? e.taxaMxn ?? 1;
@@ -83,7 +85,7 @@ export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: Reembo
   for (const l of e.linhas) {
     const net = toMxn(l.liquido - l.reserva, l.dia), res = toMxn(l.reserva, l.dia);
     if (net) itens.push({ dia: l.dia, rel: somarDias(l.dia, prazos.repasse[l.metodo]), valor: net, tipo: "net" });
-    if (res) itens.push({ dia: l.dia, rel: l.reservaLib ?? somarDias(l.dia, prazos.reserva[l.metodo]), valor: res, tipo: "reserva" });
+    if (res) itens.push({ dia: l.dia, rel: l.reservaLib ?? somarDias(l.dia, e.reservaDiasEm ? e.reservaDiasEm(l.dia, l.metodo) : prazos.reserva[l.metodo]), valor: res, tipo: "reserva" });
   }
   const soma = (xs: { valor: number }[]) => xs.reduce((s, x) => s + x.valor, 0);
   const conferidos = e.registros.filter((r) => r.tipo === "saldo_zenith").sort((a, b) => a.data.getTime() - b.data.getTime());
@@ -153,10 +155,10 @@ export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: Reembo
   if (ultimo && intervalo) diferencas.push({ tipo: "disponivel", data: diaBrt(ultimo.data), calculadoBrl: dispCalcIntervalo * tx, conferidoBrl: ultimo.valor * tx });
   const fora = e.registros.filter((r) => r.tipo === "saldo_fora").sort((a, b) => a.data.getTime() - b.data.getTime()).at(-1) ?? null;
   // saldo corrente: o que foi gasto desde a data do saldo informado sai; o R$ recebido dos saques depois dele entra (o PIX vai para a conta e o cartão)
-  const g = e.gastos ?? { ads: 0, fixos: 0, recargas: 0 };
+  const g = { retiradas: 0, ...(e.gastos ?? { ads: 0, fixos: 0, recargas: 0 }) };
   const recebidoSaques = fora ? e.registros.filter((r) => r.tipo === "saque_zenith" && r.data > fora.data).reduce((s, r) => s + (r.moeda === "BRL" ? r.valor : (r.valor2 ?? 0)), 0) : 0;
   const base = fora ? fora.valor + (fora.valor2 ?? 0) : 0;
-  const gastoTotal = g.ads + g.fixos + g.recargas;
+  const gastoTotal = g.ads + g.fixos + g.recargas + g.retiradas;
   const saldoFora = base - gastoTotal + recebidoSaques;
   const limite = e.limiteCartao ?? 300;
   const foraTotal = fora ? saldoFora : 0;
@@ -177,7 +179,7 @@ export function calcularCaixa(e: { linhas: LinhaVendaCaixa[]; reembolsos: Reembo
       saquesDepois: agoraE.sq * tx, antecipacoesDepois: { bruto: agoraE.A * tx, taxa: agoraE.taxaA * tx }, semConferencia: !ultimo,
       ajusteALiberar: ajuste, diferencas, liberacaoObservada: intervalo ? { ...intervalo, observadoBrl: intervalo.observadoMxn * tx, calculadoBrl: intervalo.calculadoMxn * tx, porDiaBrl: intervalo.porDiaMxn * tx } : null,
     },
-    fora: fora ? { data: fora.data.toISOString(), conta: fora.valor, cartao: fora.valor2 ?? 0, base, gastoAds: g.ads, custosFixos: g.fixos, recargasIa: g.recargas, recebidoSaques, gastoTotal, saldo: saldoFora, limite, nivel: saldoFora < 0 ? "negativo" : saldoFora < limite ? "baixo" : "ok" } : null,
+    fora: fora ? { data: fora.data.toISOString(), conta: fora.valor, cartao: fora.valor2 ?? 0, base, gastoAds: g.ads, custosFixos: g.fixos, recargasIa: g.recargas, retiradasSocios: g.retiradas, recebidoSaques, gastoTotal, saldo: saldoFora, limite, nivel: saldoFora < 0 ? "negativo" : saldoFora < limite ? "baixo" : "ok" } : null,
     livre: dispBrl + foraTotal, preso: retBrl, total: dispBrl + retBrl + foraTotal, prazos,
   };
 }
@@ -220,11 +222,33 @@ export async function carregarCaixa(agora: Date, params: Parametro[], cambio: Ca
     group by 1`), 8000, "caixa: reembolsos") as unknown as { dia: string; liquido: number }[];
   const baseFora = regs.filter((r) => r.tipo === "saldo_fora").sort((a, b) => a.data.getTime() - b.data.getTime()).at(-1) ?? null;
   const gastos = baseFora ? await gastosDesde(baseFora.data, agora, params, cambio, custosFixos) : undefined;
-  return calcularCaixa({
+  // Reserva presa em duas partes (pedido 16): antiga (vendas até 30/11: 10%, D+180) e nova (desde 01/12: 5%, D+30). Só a PROPORÇÃO importa:
+  // o total vem da conferência da Zenith; o modelo (soma da reserva das vendas ainda dentro do prazo) só reparte.
+  const CORTE = fromZonedTime("2026-12-01T00:00:00", TZ).toISOString(); const hojeD = diaBrt(agora);
+  const [rp] = await executar((d) => d.execute(sql`
+    select coalesce(sum(reserva_brl) filter (where aprovada_em < ${CORTE}::timestamptz and reserva_liberada_em is null), 0)::float as antiga,
+           coalesce(sum(reserva_brl) filter (where aprovada_em >= ${CORTE}::timestamptz and reserva_liberada_em is null and (aprovada_em at time zone ${TZ})::date + ${numeroVigente(params, "zenith_reserva_dias", agora, 30)}::int > ${hojeD}::date), 0)::float as nova,
+           (min(aprovada_em) filter (where aprovada_em < ${CORTE}::timestamptz and aprovada_em >= ${fromZonedTime(`${MARCO_DIA}T00:00:00`, TZ).toISOString()}::timestamptz))::date as primeira,
+           (max(aprovada_em) filter (where aprovada_em < ${CORTE}::timestamptz))::date as ultima
+    from vendas where fonte = 'zenith' and status = 'aprovada' and aprovada_em is not null`), 8000, "caixa: partes da reserva") as unknown as { antiga: number; nova: number; primeira: string | Date | null; ultima: string | Date | null }[];
+  const diaStr = (v: string | Date | null) => (v ? (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10) : null);
+  const caixa = calcularCaixa({
+    reservaDiasEm: (dia, metodo) => prazosDe(params, new Date(`${dia}T15:00:00Z`)).reserva[metodo],
     gastos, limiteCartao: numeroVigente(params, "alerta_saldo_cartao_brl", agora, 300),
     linhas: aprovadas.map((a) => ({ dia: a.dia, metodo: a.metodo, reservaLib: a.rl, liquido: a.liquido, reserva: a.reserva })), reembolsos: reemb, registros: regs, prazos, agora, taxaMxn,
     taxaMxnEm: (d) => cambio("MXNBRL", d),
   });
+  const total = caixa.zenith.base?.reservaMxn ?? null;
+  if (total && rp && rp.antiga + rp.nova > 0) {
+    const fa = rp.antiga / (rp.antiga + rp.nova);
+    const diasAntigo = numeroVigente(params, "zenith_reserva_dias", fromZonedTime("2026-11-15T12:00:00", TZ), 180);
+    const p1 = diaStr(rp.primeira), u1 = diaStr(rp.ultima);
+    caixa.zenith.reservaPartes = {
+      antiga: { mxn: total * fa, de: p1 ? somarDias(p1, diasAntigo) : "", ate: caixa.zenith.base?.reservaAte ?? (u1 ? somarDias(u1, diasAntigo) : "") },
+      nova: { mxn: total * (1 - fa), dias: numeroVigente(params, "zenith_reserva_dias", agora, 30) },
+    };
+  }
+  return caixa;
 }
 
 /**
@@ -233,7 +257,7 @@ export async function carregarCaixa(agora: Date, params: Parametro[], cambio: Ca
  *  - custos fixos cobrados depois (no dia da cobrança; dólar pelo câmbio do dia × (1 + IOF));
  *  - recargas de IA registradas depois (OpenAI em US$; kie.ai em créditos × kie_usd_por_credito), em R$ pelo câmbio do dia × (1 + IOF).
  */
-export async function gastosDesde(desde: Date, agora: Date, params: Parametro[], cambio: CambioFn, custosFixos: CustoFixoCalc[]): Promise<{ ads: number; fixos: number; recargas: number }> {
+export async function gastosDesde(desde: Date, agora: Date, params: Parametro[], cambio: CambioFn, custosFixos: CustoFixoCalc[]): Promise<{ ads: number; fixos: number; recargas: number; retiradas: number }> {
   const d0 = desde.toISOString();
   const ads = await executar((d) => d.execute(sql`
     select fonte, to_char(instante at time zone ${TZ}, 'YYYY-MM-DD') as dia,
@@ -258,5 +282,13 @@ export async function gastosDesde(desde: Date, agora: Date, params: Parametro[],
     const taxa = cambio("USDBRL", quando); if (taxa == null) continue;
     recargas += usd * taxa * (1 + iof(quando) / 100);
   }
-  return { ads: gastoAds, fixos, recargas };
+  // retiradas de sócio (pedido 16): saem do caixa, nunca do lucro
+  const ret = await executar((d) => d.execute(sql`select moeda, comeca_em as quando, valor::float as valor from lancamentos_manuais where tipo = 'retirada' and ativo and frequencia = 'unica' and comeca_em > ${d0}::timestamptz and comeca_em <= ${agora.toISOString()}::timestamptz`), 8000, "retiradas de sócio").catch(() => []) as unknown as { moeda: string; quando: Date; valor: number }[];
+  let retiradas = 0;
+  for (const r of ret) {
+    const quando = new Date(r.quando);
+    const t = r.moeda === "BRL" ? 1 : cambio(r.moeda === "USD" ? "USDBRL" : "MXNBRL", quando);
+    if (t != null) retiradas += r.valor * t;
+  }
+  return { ads: gastoAds, fixos, recargas, retiradas };
 }

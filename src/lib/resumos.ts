@@ -167,7 +167,23 @@ export async function resumoDaInicial(sp: Params): Promise<{ r: ResumoInicial; e
     const r = await lerResumoPronto(pronto);
     if (r) return { r, estado: lerPeriodo(sp, new Date(r.marcoZero), new Date(r.agora)), origem: "pronto" };
   }
-  // ao vivo: período personalizado/opções fora do padrão, ou ainda sem resumo gravado (primeira coleta após o deploy)
+  // ao vivo: período personalizado/opções fora do padrão, ou ainda sem resumo gravado (primeira coleta após o deploy).
+  // Pedido 16: UMA conta pesada por vez por instância, pedidos iguais compartilham a mesma conta em andamento e o resultado vale 60 s,
+  // para abrir a inicial várias vezes com período personalizado não empilhar consultas no banco.
+  const chave = JSON.stringify(Object.keys(sp).sort().map((k) => [k, sp[k]]));
+  const hit = vivoCache.get(chave);
+  if (hit && Date.now() - hit.quando < 60_000) return hit.p;
+  const p = vivoFila.then(() => calcularVivo(sp, pronto), () => calcularVivo(sp, pronto));
+  vivoFila = p.then(() => undefined, () => undefined);
+  vivoCache.set(chave, { quando: Date.now(), p });
+  p.catch(() => vivoCache.delete(chave));
+  if (vivoCache.size > 20) for (const [k, v] of vivoCache) if (Date.now() - v.quando > 60_000) vivoCache.delete(k);
+  return p;
+}
+const vivoCache = new Map<string, { quando: number; p: Promise<{ r: ResumoInicial; estado: EstadoPeriodo; origem: "pronto" | "vivo" }> }>();
+let vivoFila: Promise<void> = Promise.resolve();
+
+async function calcularVivo(sp: Params, pronto: ReturnType<typeof ehPedidoPronto>): Promise<{ r: ResumoInicial; estado: EstadoPeriodo; origem: "pronto" | "vivo" }> {
   const problemas: string[] = [];
   let estado = lerPeriodo(sp, new Date(MARCO_PADRAO));
   const janela: Periodo = { inicio: new Date(Math.min(estado.periodo.inicio.getTime(), estado.anterior.inicio.getTime())), fim: estado.periodo.fim };

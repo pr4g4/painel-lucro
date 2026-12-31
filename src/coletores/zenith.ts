@@ -87,10 +87,23 @@ export async function taxaMoedaAte(moeda: string, quando: Date): Promise<number 
   const dia = diaBrasilia(quando);
   const par = `${moeda}BRL`;
   const t = await taxaDoDia(par, dia);
-  if (t) return t.taxa;
+  if (t) return taxaPlausivel(moeda, t.taxa);
   const { garantirTaxaMoeda } = await import("./cambio");
   await garantirTaxaMoeda(moeda, dia);
-  return (await taxaDoDia(par, dia))?.taxa ?? null;
+  const n = await taxaDoDia(par, dia);
+  return n ? taxaPlausivel(moeda, n.taxa) : null;
+}
+/**
+ * Faixa plausível de R$ por 1 unidade da moeda (generosa: ±3×). Taxa fora da faixa (unidade errada, moeda trocada, par invertido) NÃO é usada:
+ * a venda espera a taxa certa em vez de inflar a receita/pendentes (pedido 16: pendentes em ARS/COP/INR). Moeda fora da tabela passa.
+ */
+export const FAIXA_BRL_POR_UNIDADE: Record<string, [number, number]> = {
+  ARS: [0.0008, 0.02], COP: [0.0004, 0.004], CLP: [0.002, 0.02], PEN: [1, 3], INR: [0.02, 0.2], USD: [3, 10], EUR: [4, 12], UYU: [0.05, 0.4], BOB: [0.3, 1.2], PYG: [0.0003, 0.002], CRC: [0.003, 0.03],
+};
+export function taxaPlausivel(moeda: string, taxa: number): number | null {
+  const f = FAIXA_BRL_POR_UNIDADE[moeda.toUpperCase()];
+  if (!f) return taxa;
+  return taxa >= f[0] && taxa <= f[1] ? taxa : null;
 }
 export async function taxaMxnAte(quando: Date): Promise<number | null> {
   const dia = diaBrasilia(quando);

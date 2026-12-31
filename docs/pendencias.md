@@ -277,3 +277,19 @@ Supabase cortou o projeto antigo por saída de rede (23 GB). Mudança para o pro
 3. **Dólar do cartão.** Novo parâmetro `spread_cartao_pct` ("auto" = calibrado pelas duas cobranças reais do banco, R$ 6,041/US$ em 14/12 e R$ 6,026/US$ em 20/12, contra a PTAX desses dias; ou um número fixo). Aplicado aos custos fixos em dólar e às recargas, junto com o IOF (fica (1 + spread) × (1 + IOF)).
 
 **Para conferir:** depois de uma coleta, a inicial mostra o novo "Lucro sacável" e o percentual de provisão. Se a PTAX desses dois dias não estiver na tabela de câmbio, o spread calibra com 0% (sem estimar no escuro).
+
+## Pedido 16 — conferência profunda de 30/12 (só exatidão)
+
+**1. Taxa da Zenith por venda.** O extrato da carteira (bruto × 0,8701 − 5) mostra 5,99% + **2% de câmbio** + reserva 5% + MX$ 5 em SPEI e OXXO. O câmbio de 2% por venda existe e é um custo DIFERENTE da perda do saque (4,95%): os dois contam. Regra nova vale desde **01/12 00:00** (antes era 10/12): 5,99% + 2% + reserva 5% em D+30. Antes de 01/12: 7,99% + 2% + reserva 10% em D+180. Na próxima coleta o painel ajusta as vigências, põe `cambio_zenith_pct_spei/oxxo` = 2 e recalcula as vendas de SPEI/OXXO desde 01/12 que foram calculadas por parâmetro (as com líquido exato do CSV/evento não são tocadas). O CSV de Conciliação continua usando valor_liquido e retenção do arquivo, venda a venda. A provisão do saque continua ligada.
+
+**2. Reserva em duas partes.** O "Lucro sacável" agora diz: antiga (10%, vendas até 30/11, D+180) volta de uma vez entre o fim de março e a data conferida (23/05/2027); nova (5%, D+30) gira e libera todo dia a de 30 dias antes. O total é o conferido na Zenith; o painel só reparte pela proporção das vendas.
+
+**3. Vendas faltando.** Causas encontradas: (a) a revisão de vendas "tomadas como duplicadas" olhava só os últimos 5 dias, então as de 02, 04, 08 e 12/12 e as de novembro (anteriores à regra estrita do pedido 13) nunca foram revistas — agora uma vez por hora olha 120 dias; (b) o webhook de 27/12 estourou o tempo ao gravar o evento e a venda se perdeu. O webhook agora tenta 3 vezes (6 s cada) e, se o banco continuar fora, responde 503 para a Zenith reenviar e abre aviso. Para o evento de 27/12 que já se perdeu: importar o CSV de Conciliação do dia.
+
+**4. Pendentes inflados.** Taxa de ARS/COP/INR fora de uma faixa plausível agora é recusada (a venda espera a taxa certa), taxas absurdas são apagadas da tabela de câmbio e as vendas afetadas são reescaladas pela taxa certa. `/api/saude` ganhou `pendentesPorMoeda` (qtd, bruto, taxa mín/máx, R$) para confirmar a causa exata.
+
+**5. Anúncios de 15 e 16/11.** Lançamentos "por dia" da Meta que coexistiam com os "por hora" do mesmo dia e campanha (soma em dobro) são removidos uma vez. Se ainda sobrar diferença, falta ver a conta 01 (moeda).
+
+**6. Lentidão.** No máximo 4 consultas simultâneas por instância (o resto espera), e a inicial com período personalizado usa uma conta pesada por vez, compartilhada entre pedidos iguais e válida por 60 s.
+
+**7. Retirada de sócio.** Novo tipo de lançamento: sai do saldo fora da Zenith, não entra no lucro. A pizza de 04/12 é movida para esse tipo automaticamente.
