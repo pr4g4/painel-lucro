@@ -216,7 +216,7 @@ export async function corrigirCambioForaDaFaixa(): Promise<{ corrigidas: number;
     if (m === "USD" || m === "EUR") continue; // USD/EUR têm coleta própria
     await executar((d) => d.execute(sql`delete from cambio where par = ${m + "BRL"} and (taxa::numeric < ${lo} or taxa::numeric > ${hi})`), 8000, "câmbio fora da faixa");
   }
-  const rows = await executar((d) => d.execute(sql`select id, moeda, taxa_cambio::float as taxa, coalesce(aprovada_em, criada_em) as ref from vendas where fonte = 'zenith' and moeda not in ('MXN','BRL') and coalesce(aprovada_em, criada_em) >= now() - interval '90 days'`), 10000, "vendas em moeda estrangeira") as unknown as { id: number; moeda: string; taxa: number; ref: Date }[];
+  const rows = await executar((d) => d.execute(sql`select id, moeda, taxa_cambio::float as taxa, coalesce(aprovada_em, criada_em) as ref from vendas where fonte = 'zenith' and moeda <> 'BRL' and coalesce(aprovada_em, criada_em) >= now() - interval '90 days'`), 10000, "vendas em moeda estrangeira") as unknown as { id: number; moeda: string; taxa: number; ref: Date }[];
   let corrigidas = 0; const semTaxa = new Set<string>();
   for (const r of rows) {
     if (taxaPlausivel(r.moeda, r.taxa) != null) continue;

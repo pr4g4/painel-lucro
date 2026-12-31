@@ -50,7 +50,9 @@ export async function normalizarVenda(v: VendaZenithBruta, fonte = "zenith"): Pr
   const marco = await marcoZeroAtual();
   const params = (await db.select().from(schema.parametros)).map((p) => ({ chave: p.chave, valor: p.valor, vigenciaInicio: p.vigenciaInicio, vigenciaFim: p.vigenciaFim }));
   const ref = d(v.aprovadaEm) ?? d(v.criadaEm) ?? new Date();
-  const taxaCambio = v.moeda === "BRL" ? 1 : v.brlEstimado != null && v.bruto ? v.brlEstimado / v.bruto : await taxaMoedaAte(v.moeda, ref);
+  // BRL estimado da fonte (CSV) só vale se a taxa implícita for plausível; senão usa a taxa do dia (pedido 17: MXN com taxa 1322)
+  const implicita = v.brlEstimado != null && v.bruto ? taxaPlausivel(v.moeda, v.brlEstimado / v.bruto) : null;
+  const taxaCambio = v.moeda === "BRL" ? 1 : implicita != null ? implicita : await taxaMoedaAte(v.moeda, ref);
   if (taxaCambio == null) throw new Error(`Venda ${v.id}: sem câmbio ${v.moeda}→BRL (nenhuma taxa gravada para essa moeda; a venda fica fora da receita até a taxa chegar)`);
   const brutoBrl = v.bruto * taxaCambio;
   // deduções informadas pela fonte vêm na moeda da venda → converte; senão calcula pelos parâmetros vigentes
@@ -83,7 +85,7 @@ export async function normalizarVenda(v: VendaZenithBruta, fonte = "zenith"): Pr
 /** Taxa MOEDA→BRL vigente na data (última até o dia). Sem taxa → null: nunca se usa a de outra moeda. Moeda diferente de MXN/BRL tenta buscar a taxa na hora. */
 export async function taxaMoedaAte(moeda: string, quando: Date): Promise<number | null> {
   if (moeda === "BRL") return 1;
-  if (moeda === "MXN") return taxaMxnAte(quando);
+  if (moeda === "MXN") { const t = await taxaMxnAte(quando); return t == null ? null : taxaPlausivel("MXN", t); }
   const dia = diaBrasilia(quando);
   const par = `${moeda}BRL`;
   const t = await taxaDoDia(par, dia);
@@ -98,7 +100,7 @@ export async function taxaMoedaAte(moeda: string, quando: Date): Promise<number 
  * a venda espera a taxa certa em vez de inflar a receita/pendentes (pedido 16: pendentes em ARS/COP/INR). Moeda fora da tabela passa.
  */
 export const FAIXA_BRL_POR_UNIDADE: Record<string, [number, number]> = {
-  ARS: [0.0008, 0.02], COP: [0.0004, 0.004], CLP: [0.002, 0.02], PEN: [1, 3], INR: [0.02, 0.2], USD: [3, 10], EUR: [4, 12], UYU: [0.05, 0.4], BOB: [0.3, 1.2], PYG: [0.0003, 0.002], CRC: [0.003, 0.03],
+  MXN: [0.1, 0.6], ARS: [0.0008, 0.02], COP: [0.0004, 0.004], CLP: [0.002, 0.02], PEN: [1, 3], INR: [0.02, 0.2], USD: [3, 10], EUR: [4, 12], UYU: [0.05, 0.4], BOB: [0.3, 1.2], PYG: [0.0003, 0.002], CRC: [0.003, 0.03],
 };
 export function taxaPlausivel(moeda: string, taxa: number): number | null {
   const f = FAIXA_BRL_POR_UNIDADE[moeda.toUpperCase()];

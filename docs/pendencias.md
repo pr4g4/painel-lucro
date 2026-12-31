@@ -293,3 +293,8 @@ Supabase cortou o projeto antigo por saída de rede (23 GB). Mudança para o pro
 **6. Lentidão.** No máximo 4 consultas simultâneas por instância (o resto espera), e a inicial com período personalizado usa uma conta pesada por vez, compartilhada entre pedidos iguais e válida por 60 s.
 
 **7. Retirada de sócio.** Novo tipo de lançamento: sai do saldo fora da Zenith, não entra no lucro. A pizza de 04/12 é movida para esse tipo automaticamente.
+
+## Pedido 17 — pendentes em MXN, diagnóstico de anúncios e vendas por mês
+
+- **Pendentes**: a faixa plausível agora vale também para MXN (R$ 0,10 a 0,60 por MX$). Vendas com taxa absurda (ex.: 1322) são recalculadas na próxima coleta pela taxa certa do dia; o BRL estimado de um CSV só vale se a taxa implícita for plausível.
+- **/api/saude** ganhou: `vendasZenithPorMesStatus` (vendas por mês e status), `anunciosPorDiaContaGranularidade_13a18nov`, `anunciosPorCampanha_14a17nov` e `diasComHoraEDia` (qualquer dia em que a Meta tem linhas por hora e por dia ao mesmo tempo, com a soma de cada uma).

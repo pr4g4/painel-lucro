@@ -15,6 +15,8 @@ describe("taxa de moeda estrangeira plausível (pedido 16)", () => {
     expect(taxaPlausivel("ARS", 4.5)).toBeNull(); // 1000× maior
     expect(taxaPlausivel("COP", 1.4)).toBeNull();
     expect(taxaPlausivel("XYZ", 123)).toBe(123);
+    expect(taxaPlausivel("MXN", 0.29)).toBe(0.29); // pedido 17: MXN com taxa 1322 inflava os pendentes
+    expect(taxaPlausivel("MXN", 1322.39)).toBeNull();
   });
 });
 
