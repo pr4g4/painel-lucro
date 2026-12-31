@@ -136,12 +136,13 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
           return (
             <details className="sec-compacta">
               <summary><b>Para onde vai cada venda</b> <span className="text-ink-3">uma venda média do período</span></summary>
+              {r.caminhoAviso && <div className="text-xs text-warn">{r.caminhoAviso}</div>}
               <div className="caminho num">
                 {r.caminho.map((x) => (
                   <div key={x.chave} className={`caminho-l ${x.tipo}`}>
                     <span className="caminho-n">{x.rotulo}</span>
                     <span className="caminho-b"><span style={{ width: `${Math.min(100, (Math.abs(x.valor) / max) * 100)}%` }} className={x.valor < 0 && x.tipo === "sobra" ? "neg" : ""} /></span>
-                    <b>{x.tipo === "custo" ? "−" : ""}{money(Math.abs(x.valor))}</b>
+                    <b className={x.tipo === "sobra" ? (x.valor < 0 ? "neg" : "pos") : ""}>{x.tipo === "custo" || (x.tipo === "sobra" && x.valor < 0) ? "−" : ""}{money(Math.abs(x.valor))}</b>
                   </div>
                 ))}
               </div>
@@ -185,7 +186,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
             <div className="text-xs num">
               <div>Últimos 8 dias fechados: <b>{r.pendentes.recuperados}</b> pendentes viraram venda · <b>{r.pendentes.naoPagos}</b> expiraram sem pagar.</div>
               {(["hoje", "ontem"] as const).map((k) => (
-                <div key={k}>Abertos de {k}: {r.pendentes!.idade[k].map((q, i) => <span key={i} className="chip-f">{r.pendentes!.idade.rotulos[i]}: <b>{q}</b></span>)}</div>
+                <div key={k}>Abertos de {k}: <span className="chips-faixa">{r.pendentes!.idade[k].map((q, i) => <span key={i} className="chip-f">{r.pendentes!.idade.rotulos[i]}: <b>{q}</b></span>)}</span></div>
               ))}
             </div>
           </details>

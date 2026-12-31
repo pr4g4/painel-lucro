@@ -35,6 +35,7 @@ export type ResumoInicial = {
   totais: Totais; totaisAnterior: Totais; temBaseAnterior: boolean; avisosCalculo: string[];
   funil: Funil; funilAnterior: Funil;
   faixa?: FaixaMeses | null; // mês a mês, quinzenas e médias (pedido 18, B1): calculado na coleta, igual em todos os períodos
+  caminhoAviso?: string | null;
   caminho?: PassoCaminho[] | null; // B3: para onde vai uma venda média do período
   socios?: SociosBloco | null; // B4
   campanhas7d?: CampanhasBloco | null; // B5 (sempre os últimos 7 dias)
@@ -79,7 +80,8 @@ export function montarResumo(entrada: Entrada, estado: EstadoPeriodo, extras: Ex
     acum: { gran: acum.gran, pontos: acum.pontos.map((p) => ({ rotulo: p.rotulo, valor: p.valor, acumulado: p.acumulado })) },
     caixa: extras.caixa ?? null,
     faixa: extras.faixa ?? null,
-    caminho: caminhoDaVenda(atual.totais),
+    caminho: caminhoDaVenda(atual.totais.numVendas >= 5 ? atual.totais : (ref7 ?? calc(resolverAtalho("7_dias", estado.agora, estado.marcoZero, estado.tz).periodo).totais)),
+    caminhoAviso: atual.totais.numVendas >= 5 ? null : `Só ${atual.totais.numVendas} venda(s) neste período: mostrando a venda média dos últimos 7 dias.`,
     metaDia: metaDia7 ? metaDoDia(atual.totais, metaDia7) : null,
     custosFixosSemValor: (entrada.custosFixos ?? []).filter((c) => c.ativo && !(c.valor > 0)).map((c) => c.nome),
     atendimentos: extras.atendHist ? blocoAtendimentos(extras.atendHist, estado.periodo, estado.agora) : null,

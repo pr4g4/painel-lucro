@@ -78,21 +78,27 @@ export async function lerRetiradas(cambio: CambioFn): Promise<{ socio: string | 
 }
 
 // ---------- B5: campanhas e números, últimos 7 dias ----------
-export type Campanha7d = { campanha: string; numero: string | null; gasto: number; compras: number; custoPorCompra: number | null; acimaDoEmpate: boolean | null };
+export type Campanha7d = { temCompras: boolean; campanha: string; numero: string | null; gasto: number; compras: number; custoPorCompra: number | null; acimaDoEmpate: boolean | null };
 export type CampanhasBloco = { dias: number; empate: number | null; campanhas: Campanha7d[]; numeros: { numero: string; gasto: number; compras: number; custoPorCompra: number | null; acimaDoEmpate: boolean | null }[]; semCompras: boolean };
+/** Selo vermelho (pedido 19): só com compra (custo > empate) ou, sem nenhuma, quando o gasto já passou de 2× o empate — e só se a Meta já devolveu o dado de compras. */
+export function selo(custo: number | null, gasto: number, compras: number, empate: number | null, temDado: boolean): boolean | null {
+  if (empate == null || !temDado) return null;
+  if (compras > 0 && custo != null) return custo > empate;
+  return gasto > 2 * empate ? true : false;
+}
 export function montarCampanhas(linhas: { campanha: string; gasto: number; compras: number; temCompras: boolean }[], empate: number | null, imposto: number): CampanhasBloco {
   const campanhas: Campanha7d[] = linhas.filter((l) => l.gasto > 0).map((l) => {
     const gasto = l.gasto * imposto; const custo = l.compras > 0 ? gasto / l.compras : null;
-    return { campanha: l.campanha, numero: extrairNumeroWhatsapp(l.campanha), gasto, compras: l.compras, custoPorCompra: custo, acimaDoEmpate: custo != null && empate != null ? custo > empate : (l.compras === 0 && empate != null && gasto > empate ? true : null) };
+    return { temCompras: l.temCompras, campanha: l.campanha, numero: extrairNumeroWhatsapp(l.campanha), gasto, compras: l.compras, custoPorCompra: custo, acimaDoEmpate: selo(custo, gasto, l.compras, empate, l.temCompras) };
   }).sort((a, b) => b.gasto - a.gasto);
-  const por = new Map<string, { gasto: number; compras: number }>();
-  for (const c of campanhas) { const k = c.numero ?? "sem número"; const x = por.get(k) ?? { gasto: 0, compras: 0 }; x.gasto += c.gasto; x.compras += c.compras; por.set(k, x); }
-  const numeros = [...por.entries()].map(([numero, x]) => { const custo = x.compras > 0 ? x.gasto / x.compras : null; return { numero, ...x, custoPorCompra: custo, acimaDoEmpate: custo != null && empate != null ? custo > empate : null }; }).sort((a, b) => b.gasto - a.gasto);
+  const por = new Map<string, { gasto: number; compras: number; tem: boolean }>();
+  for (const c of campanhas) { const k = c.numero ?? "sem número"; const x = por.get(k) ?? { gasto: 0, compras: 0, tem: false }; x.gasto += c.gasto; x.compras += c.compras; x.tem = x.tem || c.temCompras; por.set(k, x); }
+  const numeros = [...por.entries()].map(([numero, x]) => { const custo = x.compras > 0 ? x.gasto / x.compras : null; return { numero, gasto: x.gasto, compras: x.compras, custoPorCompra: custo, acimaDoEmpate: selo(custo, x.gasto, x.compras, empate, x.tem) }; }).sort((a, b) => b.gasto - a.gasto);
   return { dias: 7, empate, campanhas: campanhas.slice(0, 40), numeros, semCompras: linhas.length > 0 && !linhas.some((l) => l.temCompras) };
 }
 export async function lerCampanhas7d(agora: Date, params: Parametro[], empate: number | null): Promise<CampanhasBloco> {
   const ini = new Date(agora.getTime() - 7 * 86_400_000).toISOString();
-  const rows = await executar((d) => d.execute(sql`select max(descricao) as campanha, sum(valor_brl)::float as gasto, coalesce(sum((payload->>'compras')::numeric), 0)::float as compras, bool_or(payload ? 'compras') as tem
+  const rows = await executar((d) => d.execute(sql`select max(descricao) as campanha, sum(valor_brl)::float as gasto, coalesce(sum((payload->>'compras2')::numeric), 0)::float as compras, bool_or(payload ? 'compras2') as tem
     from lancamentos where fonte = 'meta' and tipo = 'gasto_anuncio' and instante >= ${ini}::timestamptz and instante <= ${agora.toISOString()}::timestamptz and descricao !~* 'gelatina'
     group by conta_id, campanha_id having sum(valor_brl) > 0`), 12000, "campanhas 7 dias") as unknown as { campanha: string; gasto: number; compras: number; tem: boolean }[];
   const imposto = fatorImpostoMeta(numeroVigente(params, "imposto_meta_pct", agora, 12.15));

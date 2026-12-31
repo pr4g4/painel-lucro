@@ -106,3 +106,18 @@ describe("parte 2: caminho da venda, sócios, campanhas (B3, B4, B5)", () => {
     expect(comprasDe(undefined)).toBe(0);
   });
 });
+
+describe("pedido 19: compras da Meta e selo", () => {
+  it("compras: omni_purchase manda; sem ele, o maior tipo de compra (sem somar)", async () => {
+    const { comprasDe } = await import("../src/coletores/meta");
+    expect(comprasDe([{ action_type: "omni_purchase", value: "9" }, { action_type: "purchase", value: "12" }])).toBe(9);
+    expect(comprasDe([{ action_type: "purchase", value: "4" }, { action_type: "onsite_conversion.purchase", value: "7" }, { action_type: "offsite_conversion.fb_pixel_purchase", value: "5" }, { action_type: "onsite_conversion.messaging_conversation_started_7d", value: "99" }])).toBe(7);
+    expect(comprasDe([{ action_type: "onsite_conversion.messaging_conversation_started_7d", value: "99" }])).toBe(0);
+  });
+  it("selo: com compra compara o custo; sem compra só passa de 2× o empate; sem dado da Meta não marca", async () => {
+    const { selo } = await import("../src/lib/blocos-extra");
+    expect(selo(50, 100, 2, 40, true)).toBe(true); expect(selo(30, 60, 2, 40, true)).toBe(false);
+    expect(selo(null, 70, 0, 40, true)).toBe(false); expect(selo(null, 90, 0, 40, true)).toBe(true);
+    expect(selo(null, 900, 0, 40, false)).toBeNull();
+  });
+});
