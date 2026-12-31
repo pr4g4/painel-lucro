@@ -88,19 +88,24 @@ export function selo(custo: number | null, gasto: number, compras: number, empat
 }
 export function montarCampanhas(linhas: { campanha: string; gasto: number; compras: number; temCompras: boolean }[], empate: number | null, imposto: number): CampanhasBloco {
   const campanhas: Campanha7d[] = linhas.filter((l) => l.gasto > 0).map((l) => {
-    const gasto = l.gasto * imposto; const custo = l.compras > 0 ? gasto / l.compras : null;
+    const gasto = l.gasto * imposto; const custo = l.temCompras && l.compras > 0 ? gasto / l.compras : null;
     return { temCompras: l.temCompras, campanha: l.campanha, numero: extrairNumeroWhatsapp(l.campanha), gasto, compras: l.compras, custoPorCompra: custo, acimaDoEmpate: selo(custo, gasto, l.compras, empate, l.temCompras) };
   }).sort((a, b) => b.gasto - a.gasto);
   const por = new Map<string, { gasto: number; compras: number; tem: boolean }>();
-  for (const c of campanhas) { const k = c.numero ?? "sem número"; const x = por.get(k) ?? { gasto: 0, compras: 0, tem: false }; x.gasto += c.gasto; x.compras += c.compras; x.tem = x.tem || c.temCompras; por.set(k, x); }
-  const numeros = [...por.entries()].map(([numero, x]) => { const custo = x.compras > 0 ? x.gasto / x.compras : null; return { numero, gasto: x.gasto, compras: x.compras, custoPorCompra: custo, acimaDoEmpate: selo(custo, x.gasto, x.compras, empate, x.tem) }; }).sort((a, b) => b.gasto - a.gasto);
+  for (const c of campanhas) { const k = c.numero ?? "sem número"; const x = por.get(k) ?? { gasto: 0, compras: 0, tem: true }; x.gasto += c.gasto; x.compras += c.compras; x.tem = x.tem && c.temCompras; por.set(k, x); }
+  const numeros = [...por.entries()].map(([numero, x]) => { const custo = x.tem && x.compras > 0 ? x.gasto / x.compras : null; return { numero, gasto: x.gasto, compras: x.compras, custoPorCompra: custo, acimaDoEmpate: selo(custo, x.gasto, x.compras, empate, x.tem) }; }).sort((a, b) => b.gasto - a.gasto);
   return { dias: 7, empate, campanhas: campanhas.slice(0, 40), numeros, semCompras: linhas.length > 0 && !linhas.some((l) => l.temCompras) };
 }
 export async function lerCampanhas7d(agora: Date, params: Parametro[], empate: number | null): Promise<CampanhasBloco> {
-  const ini = new Date(agora.getTime() - 7 * 86_400_000).toISOString();
-  const rows = await executar((d) => d.execute(sql`select max(descricao) as campanha, sum(valor_brl)::float as gasto, coalesce(sum((payload->>'compras2')::numeric), 0)::float as compras, bool_or(payload ? 'compras2') as tem
-    from lancamentos where fonte = 'meta' and tipo = 'gasto_anuncio' and instante >= ${ini}::timestamptz and instante <= ${agora.toISOString()}::timestamptz and descricao !~* 'gelatina'
-    group by conta_id, campanha_id having sum(valor_brl) > 0`), 12000, "campanhas 7 dias") as unknown as { campanha: string; gasto: number; compras: number; tem: boolean }[];
+  // 7 dias de Brasília (hoje e os 6 anteriores). Compras vêm de meta_compras_dia; "tem dado" = TODO dia com gasto da campanha tem linha de compras
+  const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(agora);
+  const ini = new Date(`${hoje}T00:00:00-03:00`); ini.setUTCDate(ini.getUTCDate() - 6);
+  const rows = await executar((d) => d.execute(sql`with g as (
+      select conta_id, campanha_id, to_char(instante at time zone 'America/Sao_Paulo', 'YYYY-MM-DD')::date as dia, max(descricao) as campanha, sum(valor_brl)::float as gasto
+      from lancamentos where fonte = 'meta' and tipo = 'gasto_anuncio' and instante >= ${ini.toISOString()}::timestamptz and instante <= ${agora.toISOString()}::timestamptz and descricao !~* 'gelatina'
+      group by 1, 2, 3 having sum(valor_brl) > 0)
+    select max(g.campanha) as campanha, sum(g.gasto)::float as gasto, coalesce(sum(c.compras), 0)::float as compras, bool_and(c.dia is not null) as tem
+    from g left join meta_compras_dia c on c.conta_id = g.conta_id and c.campanha_id = g.campanha_id and c.dia = g.dia group by g.conta_id, g.campanha_id`), 12000, "campanhas 7 dias") as unknown as { campanha: string; gasto: number; compras: number; tem: boolean }[];
   const imposto = fatorImpostoMeta(numeroVigente(params, "imposto_meta_pct", agora, 12.15));
   return montarCampanhas(rows.map((r) => ({ campanha: r.campanha, gasto: r.gasto, compras: r.compras, temCompras: !!r.tem })), empate, imposto);
 }

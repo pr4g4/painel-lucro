@@ -26,6 +26,8 @@ export interface MetaCliente {
   conjuntos?(contaId: string): Promise<ConjuntoMeta[]>;
   /** Fuso da conta (1 chamada; o coletor guarda em memória por 24 h). Opcional: sem ele, insights() informa. */
   fuso?(contaId: string): Promise<string>;
+  /** Insights por campanha e por DIA (sem quebra por hora) só para ler as compras (pedido 20). Opcional. */
+  comprasPorDia?(contaId: string, deDia: string, ateDia: string): Promise<MetaLinha[]>;
 }
 export type CampanhaMeta = { id: string; name: string; effective_status: string; daily_budget?: string; lifetime_budget?: string; moeda?: string; orcamento?: string; orcamentoTipo?: "dia" | "vitalicio" };
 export type ConjuntoMeta = { id: string; campaign_id: string; effective_status: string; daily_budget?: string; lifetime_budget?: string };
@@ -103,6 +105,10 @@ export function metaClienteReal(token: string): MetaCliente {
   const fuso = (contaId: string) => lembrar(`meta:fuso:${contaId}`, async () => (await get<{ timezone_name: string }>(contaId, { fields: "timezone_name" })).timezone_name, { ttlMs: 24 * 3_600_000, rotulo: "fuso da conta Meta" });
   return {
     fuso,
+    async comprasPorDia(contaId, deDia, ateDia) {
+      const r = await get<{ data: MetaLinha[]; paging?: { next?: string } }>(`${contaId}/insights`, { level: "campaign", fields: "campaign_id,campaign_name,spend,actions", time_range: JSON.stringify({ since: deDia, until: ateDia }), time_increment: "1", limit: "500" });
+      return paginar(r);
+    },
     async insights(contaId, deDia, ateDia) {
       const conta = { timezone_name: await fuso(contaId) };
       const base = { level: "campaign", fields: "campaign_id,campaign_name,spend,impressions,clicks,actions", time_range: JSON.stringify({ since: deDia, until: ateDia }), time_increment: "1", limit: "500" };
@@ -214,6 +220,11 @@ export async function coletarMeta(cliente: MetaCliente, contas: string[], agora 
       try { const r = await completarEntrega(cliente, contas, marco); if (r) { detalhe.entregaRefeita = r; chamadas += r.chamadas; } }
       catch (e) { detalhe.entregaRefeita = { erro: e instanceof Error ? e.message : String(e) }; }
     }
+    // compras por campanha e por dia, últimos 8 dias (pedido 20): uma chamada por conta, regrava a cada ciclo; o painel só mostra custo por compra onde o dia tem o dado
+    if (horasRetro == null && cliente.comprasPorDia) {
+      try { const r = await gravarComprasDia(cliente, contas, new Date()); detalhe.comprasPorDia = r.resumo; chamadas += r.chamadas; }
+      catch (e) { detalhe.comprasPorDia = { erro: e instanceof Error ? e.message : String(e) }; }
+    }
     detalhe.chamadasMeta = chamadas;
     if (errosMetadados.length) await abrirAviso("metadados_campanhas", "meta", `Meta: gasto gravado, mas os dados das campanhas (nome/status/orçamento) não: ${errosMetadados.join(" | ")}`);
     else await resolverAvisos("meta", "metadados_campanhas");
@@ -231,6 +242,22 @@ export function comprasDe(actions: { action_type: string; value: string }[] | un
   const omni = lista.find((a) => a.t === "omni_purchase");
   if (omni) return omni.v;
   return lista.reduce((m, a) => Math.max(m, a.v), 0);
+}
+/** Grava (conta, campanha, dia) → compras da Meta. Uma linha por dia devolvido pela Meta (mesmo com 0 compra): a existência da linha é o "dado de compras do dia". */
+export async function gravarComprasDia(cliente: MetaCliente, contas: string[], agora: Date) {
+  const hoje = diaNoFuso(agora, TZ_APP); const de = diaNoFuso(new Date(agora.getTime() - 8 * 86_400_000), TZ_APP);
+  let chamadas = 0; const resumo: Record<string, number | string> = {};
+  for (const contaId of contas) {
+    try {
+      const linhas = await cliente.comprasPorDia!(contaId, de, hoje); chamadas++;
+      for (const l of linhas) {
+        await db.execute(sql`insert into meta_compras_dia (conta_id, campanha_id, dia, compras, atualizado_em) values (${contaId}, ${l.campaign_id}, ${l.date_start}::date, ${comprasDe(l.actions)}, now())
+          on conflict (conta_id, campanha_id, dia) do update set compras = excluded.compras, atualizado_em = now()`);
+      }
+      resumo[contaId] = linhas.length;
+    } catch (e) { resumo[contaId] = `erro: ${(e instanceof Error ? e.message : String(e)).slice(0, 150)}`; }
+  }
+  return { chamadas, resumo };
 }
 export function linhasParaLancamentos(linhas: MetaLinha[], granularidade: "hora" | "dia", fuso: string, contaId: string, de: Date, marco: Date): NovoLancamento[] {
   const rows: NovoLancamento[] = [];
@@ -311,7 +338,7 @@ export const _eq = { and, eq };
 /** Dias (fuso de Brasília) com lançamento da Meta por hora sem o campo impressions no payload — gravados antes de 02/11. */
 export async function diasSemEntrega(marco: Date, limite = 2): Promise<string[]> {
   const r = await db.execute(sql`select distinct to_char(instante at time zone ${TZ_APP}, 'YYYY-MM-DD') as dia from lancamentos
-    where fonte = 'meta' and tipo = 'gasto_anuncio' and granularidade = 'hora' and ((instante >= ${marco.toISOString()} and not (payload ? 'impressions')) or (instante >= '2026-11-30T03:00:00Z' and not (payload ? 'actions')) or (instante >= now() - interval '8 days' and not (payload ? 'compras2'))) order by 1 limit ${limite}`); // 2ª condição: dias de 30/11 em diante gravados antes de existir `actions` (atendimentos por número)
+    where fonte = 'meta' and tipo = 'gasto_anuncio' and granularidade = 'hora' and ((instante >= ${marco.toISOString()} and not (payload ? 'impressions')) or (instante >= '2026-11-30T03:00:00Z' and not (payload ? 'actions'))) order by 1 limit ${limite}`); // 2ª condição: dias de 30/11 em diante gravados antes de existir `actions` (atendimentos por número)
   return (r as unknown as { dia: string }[]).map((x) => x.dia);
 }
 /** Repõe impressões/cliques dos dias antigos, 2 por ciclo horário (4 chamadas), sem passar de 15 s. Idempotente: a chave natural é a mesma. */

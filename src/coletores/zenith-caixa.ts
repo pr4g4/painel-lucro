@@ -16,6 +16,8 @@ export const RE_AJUSTE = /financial_adjustment|adjustment/i;
 const RE_DESFAZ = /(rejected|canceled|cancelled|failed)$/i;
 export const RE_ANTECIPACAO = /advance|anticip|antecip|early/i; // no tipo do evento ou, em merchant.financial_adjustment, no texto do payload
 const CONCLUIDO = /(completed|complete|paid|sent|succeeded|success|processed|settled|credited|approved)$/i;
+/** payout.approved é só aprovação do saque (o dinheiro sai em payout.paid): não registra; vale para os demais tipos que terminam em approved. */
+const concluido = (s: string) => CONCLUIDO.test(s) && !/payout\.approved$/i.test(s);
 
 const g = (d: Record<string, unknown>, ...ks: string[]) => { for (const k of ks) { const v = d[k]; if (v !== undefined && v !== null && v !== "") return v; } return undefined; };
 const num = (v: unknown) => { const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN; return Number.isFinite(n) ? n : null; };
@@ -37,7 +39,7 @@ export function interpretarCaixa(tipoEvento: string, d: Record<string, unknown>,
   if (ehAjuste && !ehAntec) return { ignorar: "ajuste financeiro que não parece antecipação (conferir o payload)", conferir: true };
   if (!ehSaque && !ehAntec) return null;
   const status = String(g(d, "status", "state") ?? "");
-  if (!ehAjuste && !CONCLUIDO.test(tipoEvento) && !CONCLUIDO.test(status)) return { ignorar: `aguardando conclusão (${tipoEvento}${status ? `, ${status}` : ""})` };
+  if (!ehAjuste && !concluido(tipoEvento) && !(CONCLUIDO.test(status) && !/payout\.approved$/i.test(tipoEvento))) return { ignorar: `aguardando conclusão (${tipoEvento}${status ? `, ${status}` : ""})` };
   const moeda = normalizarMoeda(g(d, "currency", "currencyCode", "moeda")) ?? "MXN";
   if (moeda !== "MXN") return { ignorar: `moeda ${moeda}: só MXN vira registro de caixa` };
   const cent = Math.abs(num(g(d, ...(ehAjuste ? ["grossAmount", "gross_amount", "originalAmount", "amount"] : ["amount", "grossAmount", "gross_amount", "amountCents", "value"]))) ?? NaN);
@@ -65,9 +67,16 @@ export async function aplicarCaixa(tipoEvento: string, d: Record<string, unknown
     return `caixa ignorado: ${ev.ignorar}`;
   }
   const chave = `auto:${ev.id}`;
-  const rows = await db.execute(sql`select id from caixa_registros where tipo = ${ev.tipo}
-    and (observacao like ${chave + "%"} or (abs(extract(epoch from data - ${ev.data.toISOString()}::timestamptz)) < 600 and abs(valor - ${ev.mxn}) < 0.01)) limit 1`) as unknown as { id: number }[];
-  if (rows.length) return `caixa: ${ev.tipo} ${ev.id} já registrado (id ${rows[0].id}); nada duplicado`;
+  // saque: o lançamento à mão costuma ser feito na solicitação e o payout.paid chega horas depois — mesmo valor (±1 centavo) em até 3 dias é o mesmo saque.
+  // Antecipação mantém a janela curta de 10 min.
+  const janelaS = ev.tipo === "saque_zenith" ? 3 * 86400 : 600;
+  const rows = await db.execute(sql`select id, observacao from caixa_registros where tipo = ${ev.tipo}
+    and (observacao like ${chave + "%"} or (abs(extract(epoch from data - ${ev.data.toISOString()}::timestamptz)) < ${janelaS} and abs(valor - ${ev.mxn}) < 0.011)) limit 1`) as unknown as { id: number; observacao: string | null }[];
+  if (rows.length) {
+    // amarra o lançamento manual ao id da Zenith: o próximo evento do mesmo saque (ou um reenvio) cai na chave e nunca duplica
+    if (!(rows[0].observacao ?? "").includes(chave)) await db.execute(sql`update caixa_registros set observacao = ${`${(rows[0].observacao ?? "").trim()} ${chave} (confirmado pelo webhook ${tipoEvento})`.trim()} where id = ${rows[0].id}`);
+    return `caixa: ${ev.tipo} ${ev.id} já registrado (id ${rows[0].id}); nada duplicado`;
+  }
   if (ev.tipo === "antecipacao") {
     await db.insert(schema.caixaRegistros).values({ tipo: "antecipacao", data: ev.data, valor: String(ev.mxn), valor2: String(ev.taxaMxn), moeda: "MXN", observacao: `${chave} (webhook ${tipoEvento})` });
   } else {
@@ -76,4 +85,23 @@ export async function aplicarCaixa(tipoEvento: string, d: Record<string, unknown
     await db.insert(schema.caixaRegistros).values({ tipo: "saque_zenith", data: ev.data, valor: String(ev.mxn), valor2: String(Math.round(brl * 100) / 100), moeda: "MXN", observacao: `${chave} (webhook ${tipoEvento})${ev.brl == null ? " R$ estimado pelo câmbio do dia — conferir o PIX recebido" : ""}` });
   }
   return `caixa: ${ev.tipo} ${ev.id} registrado (MX$ ${ev.mxn.toFixed(2)})`;
+}
+
+/**
+ * merchant.retention.released (pedido 20): a Zenith liberou a reserva de uma venda. Procura a venda por qualquer id do payload e marca
+ * `reserva_liberada_em` (o caixa e o "preso na reserva" já leem esse campo). Sem venda achada, não inventa: abre um aviso com o payload.
+ */
+export const RE_RETENCAO = /retention\.released/i;
+export async function aplicarRetencao(tipoEvento: string, d: Record<string, unknown>, tsHeader: string | null): Promise<string> {
+  const { acharVendaZenith } = await import("./zenith");
+  const aninhado = (k: string) => { const o = d[k]; return o && typeof o === "object" ? (o as Record<string, unknown>) : {}; };
+  const cands = [...new Set(["orderId", "saleId", "sale_id", "transactionId", "paymentId", "checkoutId", "referenceId", "reference", "id"].flatMap((k) => [d[k], aninhado("sale")[k], aninhado("order")[k], aninhado("payment")[k]]).filter((v) => typeof v === "string" || typeof v === "number").map(String).filter(Boolean))];
+  const quandoLiberou = quando(g(d, "releasedAt", "released_at", "createdAt", "occurredAt")) ?? quando(tsHeader ?? undefined) ?? new Date();
+  const venda = cands.length ? await acharVendaZenith(cands) : null;
+  if (!venda) {
+    await abrirAviso("caixa_evento_a_conferir", "zenith", `Reserva liberada pela Zenith (${tipoEvento}), mas o painel não achou a venda por nenhum id do payload. Payload: ${JSON.stringify(d).slice(0, 500)}`);
+    return "retenção liberada: venda não encontrada (aviso aberto para conferir o payload)";
+  }
+  await db.execute(sql`update vendas set reserva_liberada_em = ${quandoLiberou.toISOString()}::timestamptz where id = ${venda.id} and reserva_liberada_em is null`);
+  return `retenção liberada: venda ${venda.id} com reserva marcada como liberada em ${quandoLiberou.toISOString().slice(0, 10)}`;
 }

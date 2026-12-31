@@ -164,7 +164,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
         {r.campanhas7d && r.campanhas7d.campanhas.length > 0 && (
           <details className="sec-compacta">
             <summary><b>Campanhas e números</b> <span className="text-ink-3">últimos 7 dias, só com gasto</span></summary>
-            <div className="text-xs text-warn mb-1">A Meta enxerga só ~70% das vendas (parte vem por conversa e PIX/OXXO fora do pixel): “compras” abaixo é piso, não total.{r.campanhas7d.semCompras ? " As compras ainda estão sendo repostas pela coleta; aparecem em até algumas horas." : ""}</div>
+            <div className="text-xs text-warn mb-1">A Meta enxerga só ~70% das vendas (parte vem por conversa e PIX/OXXO fora do pixel): “compras” abaixo é piso, não total.{r.campanhas7d.campanhas.some((c) => !c.temCompras) ? " * = algum dia ainda sem o dado de compras: sem custo por compra e sem selo até a coleta buscar." : ""}</div>
             <div className="tabela-rolavel"><table className="tab-mini num">
               <thead><tr><th>Número</th><th className="text-right">Gasto</th><th className="text-right">Compras</th><th className="text-right">Custo/compra</th></tr></thead>
               <tbody>{r.campanhas7d.numeros.map((n) => (
@@ -174,7 +174,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
             <div className="tabela-rolavel"><table className="tab-mini num">
               <thead><tr><th>Campanha</th><th className="text-right">Gasto c/ imposto</th><th className="text-right">Compras</th><th className="text-right">Custo/compra</th></tr></thead>
               <tbody>{r.campanhas7d.campanhas.map((c) => (
-                <tr key={c.campanha}><td>{c.campanha}</td><td className="text-right">{money(c.gasto)}</td><td className="text-right">{c.compras}</td>
+                <tr key={c.campanha}><td>{c.campanha}</td><td className="text-right">{money(c.gasto)}</td><td className="text-right">{c.compras}{!c.temCompras && <span title="algum dia ainda sem o dado de compras da Meta"> *</span>}</td>
                   <td className="text-right">{c.custoPorCompra != null ? money(c.custoPorCompra) : "—"} {c.acimaDoEmpate && <span className="selo-verm">acima do empate</span>}</td></tr>))}</tbody>
             </table></div>
             {r.campanhas7d.empate != null && <div className="text-xs text-ink-3">Empate (7 dias): {money(r.campanhas7d.empate)} por venda. Gelatinas ficam de fora.</div>}

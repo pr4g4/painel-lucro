@@ -11,7 +11,8 @@ import { abrirAviso, resolverAvisos } from "./base";
 export async function aplicarEvento(ev: EventoZenith, tipoHeader: string | null, timestampHeader: string | null, eventoId: string): Promise<{ resultado: string; vendaIdOrigem: string | null; ok: boolean }> {
   // saque/antecipação: vão para o caixa (pedido 13), não para as vendas
   const tipoEv = String(ev.type ?? tipoHeader ?? "");
-  const { RE_SAQUE, RE_ANTECIPACAO, RE_AJUSTE, aplicarCaixa } = await import("./zenith-caixa");
+  const { RE_SAQUE, RE_ANTECIPACAO, RE_AJUSTE, RE_RETENCAO, aplicarCaixa, aplicarRetencao } = await import("./zenith-caixa");
+  if (RE_RETENCAO.test(tipoEv)) return { resultado: await aplicarRetencao(tipoEv, (ev.data ?? {}) as Record<string, unknown>, timestampHeader), vendaIdOrigem: null, ok: true };
   if (RE_SAQUE.test(tipoEv) || RE_ANTECIPACAO.test(tipoEv) || RE_AJUSTE.test(tipoEv)) {
     const msg = await aplicarCaixa(tipoEv, (ev.data ?? {}) as Record<string, unknown>, timestampHeader);
     if (msg) return { resultado: msg, vendaIdOrigem: null, ok: true };
