@@ -10,7 +10,7 @@ import { carregarManuaisCache, carregarCategoriasCache } from "@/lib/dados";
 import { fmtNum } from "@/lib/formato";
 import { FormGravar } from "@/components/form-gravar";
 import { FormCreditoOpenAI } from "@/components/creditos-form";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, sql } from "drizzle-orm";
 import { salvarCustoFixo, excluirCustoFixo, registrarCaixa, importarHistoricoCaixa, excluirRegistroCaixa } from "./acoes-fixos-caixa";
 import { carregarCustosFixos } from "@/lib/dados";
 import { lerConfig, lerFones, mascararUrl, CHAVE_WEBHOOK, CHAVE_FONES } from "@/lib/config-segura";
@@ -35,6 +35,7 @@ export default async function Parametros({ searchParams }: { searchParams: Promi
   const regsCaixa = await executar((d) => d.select().from(schema.caixaRegistros).orderBy(desc(schema.caixaRegistros.data)).limit(40), 8000, "registros de caixa").catch(() => []);
   const editarFixo = typeof sp.editarFixo === "string" ? fixos.find((c) => String(c.id) === sp.editarFixo) : undefined;
   const editar = typeof sp.editar === "string" ? (await executar((d) => d.select().from(schema.lancamentosManuais).where(eq(schema.lancamentosManuais.id, Number(sp.editar))), 10000, "lançamento manual"))[0] : undefined;
+  const socioEditar = editar ? String(((await executar((d) => d.execute(sql`select socio from lancamentos_manuais where id = ${editar.id}`), 8000, "sócio da retirada").catch(() => []) as unknown as { socio: string | null }[])[0]?.socio) ?? "") : "";
   const [params, frentes, usuarios] = await Promise.all([executar((d) => d.select().from(schema.parametros).orderBy(asc(schema.parametros.chave), asc(schema.parametros.vigenciaInicio)), 15000, "parâmetros"), executar((d) => d.select().from(schema.frentes).orderBy(asc(schema.frentes.ordem)), 15000, "frentes"), executar((d) => d.select({ usuario: schema.usuarios.usuario, nome: schema.usuarios.nome, papel: schema.usuarios.papel }).from(schema.usuarios), 15000, "usuários")]);
   const chaves = [...new Set([...Object.keys(PARAMETROS_PADRAO), "kie_usd_por_credito", ...params.map((p) => p.chave)])].filter((c) => c !== "marcacao_robo" && c !== "custos_fixos_semeado" && !c.endsWith("_semeadas") && !c.endsWith("_semeado")); // marcações do gráfico de IA não são parâmetros
   const agora = new Date();
@@ -68,6 +69,7 @@ export default async function Parametros({ searchParams }: { searchParams: Promi
           <input type="hidden" name="tz" value={TZ} />
           {editar && <input type="hidden" name="id" value={editar.id} />}
           <label>Tipo<select name="tipo" defaultValue={editar?.tipo ?? "saida"} className="w-full"><option value="saida">Saída (custo)</option><option value="entrada">Entrada</option><option value="aporte">Aporte de sócio (fora do lucro)</option><option value="retirada">Retirada de sócio (sai do caixa, não entra no lucro)</option></select></label>
+          <label>Sócio <span className="text-ink-3">(só na retirada)</span><select name="socio" defaultValue={socioEditar} className="w-full"><option value="">Os dois (metade cada)</option><option value="erick">Erick</option><option value="ian">Ian</option></select></label>
           <label>Moeda<select name="moeda" defaultValue={editar?.moeda ?? "BRL"} className="w-full"><option>BRL</option><option>MXN</option><option>USD</option></select></label>
           <label>Valor<input name="valor" inputMode="decimal" required defaultValue={editar ? Number(editar.valor) : ""} className="w-full" /></label>
           <label>Categoria<select name="categoriaId" defaultValue={editar?.categoriaId ?? ""} className="w-full"><option value="">—</option>{cats.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>

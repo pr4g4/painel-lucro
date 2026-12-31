@@ -124,6 +124,7 @@ export type ResultadoDRE = {
     tiktokComImposto: number;
     anunciosComImposto: number; // Meta + TikTok, com imposto
     zapdata: number;
+    reservaVendas: number; // reserva (10%/5%) retida nas vendas aprovadas do período: não é custo, volta depois (informativo)
     investidoOutros: number; // anúncios (com imposto) de outros negócios (Gelatinas): fora do lucro, saem do caixa
     taxasFinanceiras: number; // taxas de antecipação de recebíveis no período (já dentro de custosTotais)
     cambioSaque: number; // câmbio no saque no período: MX$ × PTAX do dia − R$ recebido no PIX (já dentro de custosTotais)

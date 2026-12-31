@@ -16,6 +16,7 @@ import { funilDoPeriodo, propsSeletor, type Funil } from "@/lib/contexto";
 import { carregarCreditos, type Creditos } from "@/coletores/creditos";
 import { parametroVigente } from "@/lib/calculo";
 import { carregarCaixa, lerRegistrosCaixa, type Caixa } from "@/lib/caixa";
+import { caminhoDaVenda, blocoSocios, dividirRetiradas, lerRetiradas, lerCampanhas7d, lerPendentes, type PassoCaminho, type SociosBloco, type CampanhasBloco, type PendentesBloco } from "@/lib/blocos-extra";
 import { faixaMeses, metaDoDia, type FaixaMeses, type MetaDia } from "@/lib/faixa";
 import { financeirosDe } from "@/lib/calculo/financeiros";
 import { carregarAtendimentos, blocoAtendimentos, type Atendimentos, type HistoricoAtendimentos } from "@/lib/atendimentos";
@@ -34,6 +35,10 @@ export type ResumoInicial = {
   totais: Totais; totaisAnterior: Totais; temBaseAnterior: boolean; avisosCalculo: string[];
   funil: Funil; funilAnterior: Funil;
   faixa?: FaixaMeses | null; // mês a mês, quinzenas e médias (pedido 18, B1): calculado na coleta, igual em todos os períodos
+  caminho?: PassoCaminho[] | null; // B3: para onde vai uma venda média do período
+  socios?: SociosBloco | null; // B4
+  campanhas7d?: CampanhasBloco | null; // B5 (sempre os últimos 7 dias)
+  pendentes?: PendentesBloco | null; // B6
   metaDia?: MetaDia | null; // só no período Hoje (B2)
   caixa?: Caixa | null; // caixa de agora (Zenith disponível/retido, fora da Zenith), independe do período
   custosFixosSemValor?: string[]; // itens da lista de custos fixos ainda com valor 0 ("preencher valor")
@@ -74,6 +79,7 @@ export function montarResumo(entrada: Entrada, estado: EstadoPeriodo, extras: Ex
     acum: { gran: acum.gran, pontos: acum.pontos.map((p) => ({ rotulo: p.rotulo, valor: p.valor, acumulado: p.acumulado })) },
     caixa: extras.caixa ?? null,
     faixa: extras.faixa ?? null,
+    caminho: caminhoDaVenda(atual.totais),
     metaDia: metaDia7 ? metaDoDia(atual.totais, metaDia7) : null,
     custosFixosSemValor: (entrada.custosFixos ?? []).filter((c) => c.ativo && !(c.valor > 0)).map((c) => c.nome),
     atendimentos: extras.atendHist ? blocoAtendimentos(extras.atendHist, estado.periodo, estado.agora) : null,
@@ -132,6 +138,20 @@ export async function recalcularResumos(agora = new Date()): Promise<{ gravados:
     const estado = lerPeriodo({ p: atalho }, entrada.opcoes.marcoZero, agora);
     linhas.push({ chave: `inicial:${atalho}`, calculadoEm: agora, dados: montarResumo(entrada, estado, extras, problemas, agora) });
   }
+  // blocos extras (pedido 18, parte 2): calculados aqui, uma vez por coleta, e repetidos em todas as linhas (iguais em qualquer período)
+  try {
+    const dadosDe = (a: string) => linhas.find((l) => l.chave === `inicial:${a}`)!.dados as ResumoInicial;
+    const t7 = dadosDe("7_dias").totais; const empate = t7.numVendas > 0 ? (t7.receitaLiquida - t7.ia - t7.zapdata - t7.custosFixos - t7.operacao) / t7.numVendas : null;
+    const [campanhas7d, pendentes, retiradas] = await Promise.all([
+      lerCampanhas7d(agora, entrada.parametros, empate).catch((e) => { console.warn("[campanhas7d]", e instanceof Error ? e.message : e); return null; }),
+      lerPendentes(agora).catch((e) => { console.warn("[pendentes]", e instanceof Error ? e.message : e); return null; }),
+      lerRetiradas(entrada.opcoes.cambio).catch(() => []),
+    ]);
+    const marco = dadosDe("marco_zero"); const h = dadosDe("hoje"); const base = h.caixa?.zenith.base; const tx = h.caixa?.taxaMxn ?? h.taxaMxn;
+    const reservaPresa = base && base.reservaMxn && tx ? base.reservaMxn * tx : 0;
+    const socios = blocoSocios(marco.totais.lucroLiquido, reservaPresa, dividirRetiradas(retiradas), h.caixa?.zenith.reservaPartes ?? null, tx ?? null, diaDe(agora));
+    for (const l of linhas) { const d = l.dados as ResumoInicial; if (d && "totais" in d) { d.campanhas7d = campanhas7d; d.pendentes = pendentes; d.socios = socios; } }
+  } catch (e) { console.warn("[blocos extras]", e instanceof Error ? e.message : e); }
   const hoje = linhas.find((l) => l.chave === "inicial:hoje")!.dados as ResumoInicial;
   linhas.push({ chave: "vivo:hoje", calculadoEm: agora, dados: { vendas: hoje.totais.numVendas, lucro: hoje.totais.lucroLiquido, ultimaMxn: null, dia: diaDe(agora), calculadoEm: agora.toISOString() } });
   // aviso do cartão: saldo fora da Zenith abaixo do limite (amarelo) ou negativo (vermelho na tela)

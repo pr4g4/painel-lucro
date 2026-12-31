@@ -131,6 +131,65 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<P
             <div className="text-xs text-ink-3">* período ainda em andamento ou que começou depois do marco zero. Médias: últimos dias completos, sem hoje.</div>
           </details>
         )}
+        {r.caminho && r.caminho.length > 0 && (() => {
+          const max = Math.max(...r.caminho.filter((x) => x.tipo !== "info").map((x) => Math.abs(x.valor)), 1);
+          return (
+            <details className="sec-compacta">
+              <summary><b>Para onde vai cada venda</b> <span className="text-ink-3">uma venda média do período</span></summary>
+              <div className="caminho num">
+                {r.caminho.map((x) => (
+                  <div key={x.chave} className={`caminho-l ${x.tipo}`}>
+                    <span className="caminho-n">{x.rotulo}</span>
+                    <span className="caminho-b"><span style={{ width: `${Math.min(100, (Math.abs(x.valor) / max) * 100)}%` }} className={x.valor < 0 && x.tipo === "sobra" ? "neg" : ""} /></span>
+                    <b>{x.tipo === "custo" ? "−" : ""}{money(Math.abs(x.valor))}</b>
+                  </div>
+                ))}
+              </div>
+            </details>
+          );
+        })()}
+        {r.socios && (
+          <details className="sec-compacta">
+            <summary><b>Retirada dos sócios</b> <span className="text-ink-3">{r.socios.sacavel > 0 ? `sacável ${money(r.socios.sacavel)}` : "nada para sacar agora"}</span></summary>
+            <div className="text-xs num">
+              {(["erick", "ian"] as const).map((k) => (
+                <div key={k}>• <b>{k === "erick" ? "Erick" : "Ian"}</b>: já retirou {money(r.socios!.retirado[k])} · pode retirar agora <b className="pos">{money(r.socios!.podeCada[k])}</b></div>
+              ))}
+              {r.socios.volta && <div className="text-ink-3 mt-1">Lucro sacável negativo ({money(r.socios.sacavel)}): zero até recuperar {money(r.socios.volta.falta)}{r.socios.volta.data ? <>; volta a liberar por volta de {r.socios.volta.data.slice(8, 10)}/{r.socios.volta.data.slice(5, 7)}/{r.socios.volta.data.slice(0, 4)}</> : null}.</div>}
+              <div className="text-ink-3 mt-1">Metade do lucro sacável (lucro líquido desde o marco zero − reserva presa na Zenith) para cada sócio, menos o que já retirou. Retirada “dos dois” conta metade para cada um.</div>
+            </div>
+          </details>
+        )}
+        {r.campanhas7d && r.campanhas7d.campanhas.length > 0 && (
+          <details className="sec-compacta">
+            <summary><b>Campanhas e números</b> <span className="text-ink-3">últimos 7 dias, só com gasto</span></summary>
+            <div className="text-xs text-warn mb-1">A Meta enxerga só ~70% das vendas (parte vem por conversa e PIX/OXXO fora do pixel): “compras” abaixo é piso, não total.{r.campanhas7d.semCompras ? " As compras ainda estão sendo repostas pela coleta; aparecem em até algumas horas." : ""}</div>
+            <div className="tabela-rolavel"><table className="tab-mini num">
+              <thead><tr><th>Número</th><th className="text-right">Gasto</th><th className="text-right">Compras</th><th className="text-right">Custo/compra</th></tr></thead>
+              <tbody>{r.campanhas7d.numeros.map((n) => (
+                <tr key={n.numero}><td><b>{n.numero}</b></td><td className="text-right">{money(n.gasto)}</td><td className="text-right">{n.compras}</td>
+                  <td className="text-right">{n.custoPorCompra != null ? money(n.custoPorCompra) : "—"} {n.acimaDoEmpate && <span className="selo-verm">acima do empate</span>}</td></tr>))}</tbody>
+            </table></div>
+            <div className="tabela-rolavel"><table className="tab-mini num">
+              <thead><tr><th>Campanha</th><th className="text-right">Gasto c/ imposto</th><th className="text-right">Compras</th><th className="text-right">Custo/compra</th></tr></thead>
+              <tbody>{r.campanhas7d.campanhas.map((c) => (
+                <tr key={c.campanha}><td>{c.campanha}</td><td className="text-right">{money(c.gasto)}</td><td className="text-right">{c.compras}</td>
+                  <td className="text-right">{c.custoPorCompra != null ? money(c.custoPorCompra) : "—"} {c.acimaDoEmpate && <span className="selo-verm">acima do empate</span>}</td></tr>))}</tbody>
+            </table></div>
+            {r.campanhas7d.empate != null && <div className="text-xs text-ink-3">Empate (7 dias): {money(r.campanhas7d.empate)} por venda. Gelatinas ficam de fora.</div>}
+          </details>
+        )}
+        {r.pendentes && (
+          <details className="sec-compacta">
+            <summary><b>Pendentes</b> <span className="text-ink-3">{r.pendentes.taxa != null ? `${r.pendentes.taxa.toFixed(0)}% viram venda` : "recuperação ainda sem dados"}</span></summary>
+            <div className="text-xs num">
+              <div>Últimos 8 dias fechados: <b>{r.pendentes.recuperados}</b> pendentes viraram venda · <b>{r.pendentes.naoPagos}</b> expiraram sem pagar.</div>
+              {(["hoje", "ontem"] as const).map((k) => (
+                <div key={k}>Abertos de {k}: {r.pendentes!.idade[k].map((q, i) => <span key={i} className="chip-f">{r.pendentes!.idade.rotulos[i]}: <b>{q}</b></span>)}</div>
+              ))}
+            </div>
+          </details>
+        )}
         <StatusLinha ultimaOkIso={ultimaOk ? new Date(ultimaOk).toISOString() : null} agendadorOk={agendadorOk} />
 
         <section className="blocos" aria-label="Números do período">

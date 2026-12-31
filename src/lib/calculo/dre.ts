@@ -28,6 +28,7 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
   const taxaZenithPct = soma(aprovadasNoPeriodo.map((v) => v.taxaPctBrl));
   const taxaZenithFixa = soma(aprovadasNoPeriodo.map((v) => v.taxaFixaBrl));
   const cambioZenith = soma(aprovadasNoPeriodo.map((v) => v.cambioPctBrl));
+  const reservaVendas = soma(aprovadasNoPeriodo.map((v) => v.reservaBrl));
 
   // Reembolsos/chargebacks: linha negativa na data do reembolso (decisão do Erick, seção 12.3)
   const reembolsadasNoPeriodo = e.vendas.filter(
@@ -204,7 +205,7 @@ export function calcularDRE(e: Entrada): ResultadoDRE {
     linhas,
     totais: {
       receitaBrutaMxn, receitaBrutaBrl, taxaZenithPct, taxaZenithFixa, cambioZenith, reembolsos, receitaLiquida,
-      metaExibido, metaImposto, metaComImposto, tiktokExibido, tiktokImposto, tiktokComImposto, anunciosComImposto, zapdata, investidoOutros, custosFixos, taxasFinanceiras, cambioSaque, cambioSaqueProvisionado, cambioSaqueAjuste, provisaoSaquePct, recebidoPix, ia: iaTotal, iaKie, iaOpenai, iaManual, operacao, entradasManuais,
+      metaExibido, metaImposto, metaComImposto, tiktokExibido, tiktokImposto, tiktokComImposto, anunciosComImposto, zapdata, investidoOutros, reservaVendas, custosFixos, taxasFinanceiras, cambioSaque, cambioSaqueProvisionado, cambioSaqueAjuste, provisaoSaquePct, recebidoPix, ia: iaTotal, iaKie, iaOpenai, iaManual, operacao, entradasManuais,
       custosTotais, lucroBruto, impostoLucro, lucroLiquido, porSocio: lucroLiquido / 2,
       reservaRetida, pendentesQtd: qtd(pendentes), pendentesValor, numVendas, numReembolsos: qtd(reembolsadasNoPeriodo),
     },

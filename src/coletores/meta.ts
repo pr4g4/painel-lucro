@@ -225,6 +225,12 @@ export async function coletarMeta(cliente: MetaCliente, contas: string[], agora 
 }
 
 /** Linhas da Meta → lançamentos (chave natural meta|conta|campanha|instante: rodar de novo não duplica). */
+/** Compras vistas pela Meta (pedido 18, B5): action "purchase"; sem ela, "omni_purchase" ou o pixel (nunca somadas, a Meta repete a mesma compra em cada nome). */
+export function comprasDe(actions: { action_type: string; value: string }[] | undefined): number {
+  const v = (t: string) => Number(actions?.find((a) => a.action_type === t)?.value ?? NaN);
+  for (const t of ["purchase", "omni_purchase", "offsite_conversion.fb_pixel_purchase"]) { const x = v(t); if (Number.isFinite(x)) return x; }
+  return 0;
+}
 export function linhasParaLancamentos(linhas: MetaLinha[], granularidade: "hora" | "dia", fuso: string, contaId: string, de: Date, marco: Date): NovoLancamento[] {
   const rows: NovoLancamento[] = [];
   for (const l of linhas) {
@@ -236,7 +242,7 @@ export function linhasParaLancamentos(linhas: MetaLinha[], granularidade: "hora"
     rows.push({
       fonte: "meta", tipo: "gasto_anuncio", chaveNatural: `meta|${contaId}|${l.campaign_id}|${instante.toISOString()}`,
       instante, granularidade, descricao: l.campaign_name, valorOriginal: String(spend), moeda: "BRL", valorBrl: String(spend), taxaCambio: "1",
-      contaId, campanhaId: l.campaign_id, historico: instante < marco, payload: { ...l, impressions: l.impressions ?? "0", clicks: l.clicks ?? "0", actions: (l.actions ?? []).filter((a) => /messaging|conversation/.test(a.action_type)) }, // sempre com entrega (0 quando a Meta não manda), para a reposição saber que já passou aqui
+      contaId, campanhaId: l.campaign_id, historico: instante < marco, payload: { ...l, impressions: l.impressions ?? "0", clicks: l.clicks ?? "0", actions: (l.actions ?? []).filter((a) => /messaging|conversation/.test(a.action_type)), compras: comprasDe(l.actions) }, // sempre com entrega (0 quando a Meta não manda), para a reposição saber que já passou aqui
     });
   }
   return rows;
@@ -304,7 +310,7 @@ export const _eq = { and, eq };
 /** Dias (fuso de Brasília) com lançamento da Meta por hora sem o campo impressions no payload — gravados antes de 02/11. */
 export async function diasSemEntrega(marco: Date, limite = 2): Promise<string[]> {
   const r = await db.execute(sql`select distinct to_char(instante at time zone ${TZ_APP}, 'YYYY-MM-DD') as dia from lancamentos
-    where fonte = 'meta' and tipo = 'gasto_anuncio' and granularidade = 'hora' and ((instante >= ${marco.toISOString()} and not (payload ? 'impressions')) or (instante >= '2026-11-30T03:00:00Z' and not (payload ? 'actions'))) order by 1 limit ${limite}`); // 2ª condição: dias de 30/11 em diante gravados antes de existir `actions` (atendimentos por número)
+    where fonte = 'meta' and tipo = 'gasto_anuncio' and granularidade = 'hora' and ((instante >= ${marco.toISOString()} and not (payload ? 'impressions')) or (instante >= '2026-11-30T03:00:00Z' and not (payload ? 'actions')) or (instante >= now() - interval '9 days' and not (payload ? 'compras'))) order by 1 limit ${limite}`); // 2ª condição: dias de 30/11 em diante gravados antes de existir `actions` (atendimentos por número)
   return (r as unknown as { dia: string }[]).map((x) => x.dia);
 }
 /** Repõe impressões/cliques dos dias antigos, 2 por ciclo horário (4 chamadas), sem passar de 15 s. Idempotente: a chave natural é a mesma. */

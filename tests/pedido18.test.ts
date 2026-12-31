@@ -70,3 +70,39 @@ describe("WhatsApp: webhook do ZapData (A)", () => {
     expect(textoManha({ ...d, ontem: r({ lucroLiquido: 200, numVendas: 7 }) })).toContain("Fechamento de ontem");
   });
 });
+
+describe("parte 2: caminho da venda, sócios, campanhas (B3, B4, B5)", () => {
+  it("B3: as barras fecham — bruto menos todos os custos = sobra", async () => {
+    const { caminhoDaVenda } = await import("../src/lib/blocos-extra");
+    const e: Entrada = { periodo: P("2026-12-10T00:00", "2026-12-11T00:00"), parametros: parametrosPadrao(), vendas: [vendaZenithPorLiquido(1000, brt("2026-12-10T12:00")), vendaZenithPorLiquido(600, brt("2026-12-10T15:00"))], manuais: [],
+      lancamentos: [metaLanc({ instante: brt("2026-12-10T10:00"), valor: 200 })], opcoes: opcoes({ marcoZero: MARCO_ZERO }) };
+    const c = caminhoDaVenda(calcularDRE(e).totais)!;
+    const v = (k: string) => c.find((x) => x.chave === k)!.valor;
+    const custos = c.filter((x) => x.tipo === "custo").reduce((t, x) => t + x.valor, 0);
+    perto(v("bruto") - custos, v("sobra"), 0.01);
+    expect(c.find((x) => x.chave === "reserva")!.tipo).toBe("info");
+  });
+  it("B4: metade do sacável para cada sócio menos o já retirado; negativo = zero e data de volta", async () => {
+    const { blocoSocios, dividirRetiradas } = await import("../src/lib/blocos-extra");
+    const ret = dividirRetiradas([{ socio: "erick", brl: 1000 }, { socio: null, brl: 400 }, { socio: "ian", brl: 100 }]);
+    expect(ret).toEqual({ erick: 1200, ian: 300 });
+    const b = blocoSocios(10000, 2000, ret, null, null, "2026-12-31");
+    perto(b.sacavel, 8000); perto(b.podeCada.erick, 2800); perto(b.podeCada.ian, 3700); expect(b.volta).toBeNull();
+    const n = blocoSocios(1000, 3000, { erick: 0, ian: 0 }, { antiga: { mxn: 5000, de: "2027-03-31" }, nova: { mxn: 1000, dias: 30 } }, 0.3, "2026-12-31");
+    expect(n.podeCada).toEqual({ erick: 0, ian: 0 }); perto(n.volta!.falta, 2000); expect(n.volta!.data).toBe("2027-03-31"); // 30 dias de reserva nova = R$ 300, não cobre
+  });
+  it("B5: custo por compra, selo contra o empate, subtotal por número do nome; compras da Meta", async () => {
+    const { montarCampanhas } = await import("../src/lib/blocos-extra");
+    const { comprasDe } = await import("../src/coletores/meta");
+    const m = montarCampanhas([
+      { campanha: "MX | 9302 | A", gasto: 100, compras: 4, temCompras: true }, { campanha: "(9302) B", gasto: 50, compras: 1, temCompras: true },
+      { campanha: "MX | 8699 | C", gasto: 80, compras: 8, temCompras: true }, { campanha: "parada", gasto: 0, compras: 0, temCompras: true },
+    ], 40, 1);
+    expect(m.campanhas).toHaveLength(3);
+    expect(m.campanhas.find((c) => c.campanha === "(9302) B")!.acimaDoEmpate).toBe(true);
+    expect(m.campanhas.find((c) => c.campanha === "MX | 8699 | C")!.acimaDoEmpate).toBe(false);
+    const n9302 = m.numeros.find((x) => x.numero === "9302")!; perto(n9302.gasto, 150); expect(n9302.compras).toBe(5); perto(n9302.custoPorCompra!, 30);
+    expect(comprasDe([{ action_type: "purchase", value: "3" }, { action_type: "omni_purchase", value: "3" }])).toBe(3);
+    expect(comprasDe(undefined)).toBe(0);
+  });
+});

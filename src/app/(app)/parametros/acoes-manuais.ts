@@ -1,6 +1,6 @@
 "use server";
 import { recalcularResumos } from "@/lib/resumos";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { invalidarDados } from "@/lib/cache";
 import { fromZonedTime } from "date-fns-tz";
@@ -35,8 +35,13 @@ async function gravarManual(form: FormData): Promise<EstadoGravar> {
     terminaEm: termina ? fromZonedTime(termina, tz) : null,
     ativo: form.get("ativo") !== "pausado",
   };
+  let gravadoId = id;
   if (id) await db.update(schema.lancamentosManuais).set(dados).where(eq(schema.lancamentosManuais.id, id));
-  else await db.insert(schema.lancamentosManuais).values({ ...dados, criadoPor: s.usuarioId });
+  else gravadoId = (await db.insert(schema.lancamentosManuais).values({ ...dados, criadoPor: s.usuarioId }).returning({ id: schema.lancamentosManuais.id }))[0].id;
+  if (gravadoId && dados.tipo === "retirada") { // sócio da retirada (pedido 18, B4); coluna fora do schema do drizzle: se a migração ainda não rodou, só ignora
+    const socio = ["erick", "ian"].includes(String(form.get("socio"))) ? String(form.get("socio")) : null;
+    await db.execute(sql`update lancamentos_manuais set socio = ${socio} where id = ${gravadoId}`).catch(() => null);
+  }
   revalidatePath("/"); invalidarDados(); await recalcularResumos().catch(() => null); revalidatePath("/parametros");
   return { ok: true, mensagem: id ? "Alteração salva." : `Lançamento gravado: ${dados.descricao}.` };
 }

@@ -307,4 +307,12 @@ Supabase cortou o projeto antigo por saída de rede (23 GB). Mudança para o pro
 
 **Limpeza.** /api/saude: saíram os diagnósticos de anúncios; ficam vendas por mês e pendentes por moeda; entrou `vendasAprovadasPorDiaNov` (dia, quantidade, bruto).
 
-**Parte 2 (próxima entrega):** B3 para onde vai cada venda, B4 retirada dos sócios por sócio, B5 campanhas e números (7 dias), B6 pendentes.
+
+## Pedido 18 — parte 2 (B3, B4, B5, B6)
+
+Tudo na inicial, em seções recolhíveis, calculado na coleta (tabela `resumos`); abrir a tela não faz conta nova.
+
+- **Para onde vai cada venda:** uma venda média do período em barras: valor bruto, taxa da Zenith, câmbio 2%, taxa fixa, perda no saque, anúncio, custos fixos, outros (IA, reembolsos, taxas), imposto e o que sobra. A reserva aparece em cinza, só como informação (volta depois, não é custo). As barras fecham: bruto − custos = sobra.
+- **Retirada dos sócios:** em /parametros, a "Retirada de sócio" ganhou o campo **Sócio** (Erick, Ian ou os dois, metade cada). A inicial mostra quanto cada um já retirou e quanto pode retirar agora = metade do lucro sacável (lucro líquido desde o marco zero − reserva presa na Zenith) menos o que já retirou. Se o sacável estiver negativo, mostra zero e a data estimada em que volta a liberar.
+- **Campanhas e números (7 dias):** só campanhas com gasto (Gelatinas ficam de fora): gasto com imposto, compras vistas pela Meta, custo por compra e selo vermelho "acima do empate". Subtotal por número tirado do nome (`MX | 9302 | …` ou `(9302) …`). Aviso na tela: a Meta enxerga só ~70% das vendas. As compras (`purchase` do Insights) passam a ser guardadas a cada coleta e os últimos 9 dias são repostos aos poucos (2 dias por ciclo), então a coluna enche em algumas horas.
+- **Pendentes:** dos últimos 8 dias fechados, quantos pendentes viraram venda e quantos expiraram sem pagar (taxa de recuperação), e a idade dos pendentes ainda abertos de hoje e de ontem (menos de 1 h, 1–6 h, 6–24 h, mais de 24 h).
